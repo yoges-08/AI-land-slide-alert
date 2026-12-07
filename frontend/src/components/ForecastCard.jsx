@@ -42,8 +42,11 @@ export default function ForecastCard({ forecast = [], onViewMore }) {
                   {renderForecastIcon(item.icon, item.condition)}
                 </div>
                 <p className="text-[11px] font-bold text-slate-800 leading-tight mt-1">
-                  {item.temp_max != null ? `${item.temp_max}°` : '--'}
-                  <span className="text-slate-400 font-normal"> / {item.temp_min != null ? `${item.temp_min}°` : '--'}</span>
+                  {item.temp_max != null ? `${Math.round(item.temp_max)}°` : '--'}
+                  <span className="text-slate-400 font-normal"> / {item.temp_min != null ? `${Math.round(item.temp_min)}°` : '--'}</span>
+                </p>
+                <p className="text-[9px] text-sky-600 font-semibold mt-0.5">
+                  {(item.rainfall_mm ?? item.precipitation_sum) != null ? `${item.rainfall_mm ?? item.precipitation_sum} mm` : '--'}
                 </p>
                 <p className="text-[9px] text-slate-500 truncate mt-0.5">{item.condition || 'Observation'}</p>
               </div>

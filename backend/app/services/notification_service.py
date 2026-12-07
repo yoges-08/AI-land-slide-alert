@@ -1,12 +1,16 @@
 """SMS & WhatsApp Notification Service for Multi-Hazard Early Warnings.
 
 Supports both real Twilio SMS gateway delivery and offline/demo simulation mode.
-Maintains in-memory subscriber list and a circular log of recent dispatched alerts.
+Subscribers are stored in the database (``subscribers`` table). The log of recent
+dispatched alerts is a small in-memory circular buffer.
 """
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any
+
 from backend.app.core.config import settings
+from backend.app.core.database import SessionLocal
+from backend.app.models.db_models import Subscriber
 
 # In-memory Circular Notification Log (Max 50 items)
 _NOTIFICATION_LOG: List[Dict[str, Any]] = [
@@ -34,76 +38,96 @@ _NOTIFICATION_LOG: List[Dict[str, Any]] = [
     }
 ]
 
-# In-memory Subscriptions list
-_SUBSCRIBERS: List[Dict[str, Any]] = [
-    {
-        "phone_number": "+91 98765 43210",
-        "district": "Wayanad",
-        "name": "District Disaster Management Cell",
-        "subscribed_at": datetime.now(timezone.utc).isoformat(),
-        "is_active": True
-    },
-    {
-        "phone_number": "+91 94120 12345",
-        "district": "Chamoli",
-        "name": "Emergency Relief Warden",
-        "subscribed_at": datetime.now(timezone.utc).isoformat(),
-        "is_active": True
-    }
-]
-
 def _get_ist_time_str() -> str:
     utc_now = datetime.now(timezone.utc)
     ist_now = utc_now + timedelta(hours=5, minutes=30)
     return ist_now.strftime("%Y-%m-%d %H:%M:%S IST")
 
 
-def get_notification_log(limit: int = 50) -> List[Dict[str, Any]]:
-    """Returns the most recent dispatched notifications."""
-    return list(reversed(_NOTIFICATION_LOG))[:limit]
+def is_demo_delivery() -> bool:
+    """True when alerts are only simulated (demo flag set or Twilio not configured)."""
+    return bool(
+        settings.NOTIFICATION_DEMO_MODE
+        or not settings.TWILIO_ACCOUNT_SID
+        or not settings.TWILIO_AUTH_TOKEN
+        or not settings.TWILIO_PHONE_NUMBER
+    )
+
+
+def mask_phone(phone: Optional[str]) -> str:
+    """Hide all but the last 4 digits, e.g. '+91 ******3210'. Used for public responses."""
+    if not phone:
+        return ""
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) <= 4:
+        return "*" * len(digits)
+    prefix = "+91 " if phone.strip().startswith("+91") else ""
+    return f"{prefix}{'*' * (len(digits) - 4 - (2 if prefix else 0))}{digits[-4:]}"
+
+
+def _subscriber_to_dict(sub: Subscriber) -> Dict[str, Any]:
+    return {
+        "phone_number": sub.phone_number,
+        "district": sub.district,
+        "name": sub.name,
+        "subscribed_at": sub.subscribed_at.isoformat() if sub.subscribed_at else None,
+        "is_active": bool(sub.is_active),
+    }
+
+
+def get_notification_log(limit: int = 50, masked: bool = False) -> List[Dict[str, Any]]:
+    """Returns the most recent dispatched notifications (optionally with phone numbers masked)."""
+    entries = list(reversed(_NOTIFICATION_LOG))[:limit]
+    if not masked:
+        return entries
+    return [{**e, "phone_number": mask_phone(e.get("phone_number"))} for e in entries]
 
 
 def get_subscribers() -> List[Dict[str, Any]]:
     """Returns all active alert subscribers."""
-    return [s for s in _SUBSCRIBERS if s.get("is_active", True)]
+    with SessionLocal() as db:
+        rows = db.query(Subscriber).filter(Subscriber.is_active.is_(True)).order_by(Subscriber.id).all()
+        return [_subscriber_to_dict(r) for r in rows]
 
 
 def subscribe_phone(phone_number: str, district: Optional[str] = "All Districts", name: Optional[str] = "Citizen") -> Dict[str, Any]:
-    """Registers a phone number for hazard alerts."""
+    """Registers (or re-activates) a phone number for hazard alerts.
+
+    ``phone_number`` must already be normalised to E.164 (the API schema does this).
+    """
     clean_phone = phone_number.strip()
-    if not clean_phone.startswith("+"):
-        if len(clean_phone) == 10 and clean_phone.isdigit():
-            clean_phone = f"+91{clean_phone}"
-        else:
-            clean_phone = f"+91 {clean_phone}"
+    with SessionLocal() as db:
+        existing = db.query(Subscriber).filter(Subscriber.phone_number == clean_phone).first()
+        if existing:
+            existing.district = district or "All Districts"
+            existing.name = name or existing.name or "Citizen"
+            existing.is_active = True
+            db.commit()
+            db.refresh(existing)
+            return {"status": "updated", "subscriber": _subscriber_to_dict(existing)}
 
-    # Check if already subscribed
-    existing = next((s for s in _SUBSCRIBERS if s["phone_number"] == clean_phone), None)
-    if existing:
-        existing["district"] = district or "All Districts"
-        existing["name"] = name or existing.get("name", "Citizen")
-        existing["is_active"] = True
-        return {"status": "updated", "subscriber": existing}
-
-    new_sub = {
-        "phone_number": clean_phone,
-        "district": district or "All Districts",
-        "name": name or "Citizen",
-        "subscribed_at": datetime.now(timezone.utc).isoformat(),
-        "is_active": True
-    }
-    _SUBSCRIBERS.append(new_sub)
-    return {"status": "subscribed", "subscriber": new_sub}
+        new_sub = Subscriber(
+            phone_number=clean_phone,
+            district=district or "All Districts",
+            name=name or "Citizen",
+            is_active=True,
+        )
+        db.add(new_sub)
+        db.commit()
+        db.refresh(new_sub)
+        return {"status": "subscribed", "subscriber": _subscriber_to_dict(new_sub)}
 
 
 def unsubscribe_phone(phone_number: str) -> bool:
-    """Removes or deactivates a subscriber."""
+    """Deactivates a subscriber (exact match on the E.164 number). Returns True if found."""
     clean_phone = phone_number.strip()
-    for s in _SUBSCRIBERS:
-        if clean_phone in s["phone_number"]:
-            s["is_active"] = False
-            return True
-    return False
+    with SessionLocal() as db:
+        sub = db.query(Subscriber).filter(Subscriber.phone_number == clean_phone).first()
+        if not sub:
+            return False
+        sub.is_active = False
+        db.commit()
+        return True
 
 
 def send_sms_alert(
@@ -143,14 +167,7 @@ def send_sms_alert(
     }
 
     # If demo mode or Twilio credentials missing, operate in Demo Delivery Mode
-    is_demo = (
-        settings.NOTIFICATION_DEMO_MODE
-        or not settings.TWILIO_ACCOUNT_SID
-        or not settings.TWILIO_AUTH_TOKEN
-        or not settings.TWILIO_PHONE_NUMBER
-    )
-
-    if is_demo:
+    if is_demo_delivery():
         log_entry["status"] = "DEMO_DELIVERED"
         log_entry["gateway"] = "In-Memory Simulation (Demo Mode)"
         _append_to_log(log_entry)

@@ -76,7 +76,7 @@ export default function NotificationPanel({ locations = [], selectedLocation = n
       loadLogs();
     } else {
       setStatusType('error');
-      setStatusMessage('Failed to register subscription. Please try again.');
+      setStatusMessage(res?.message || 'Failed to register subscription. Please try again.');
     }
     setSubscribing(false);
   };
@@ -94,7 +94,7 @@ export default function NotificationPanel({ locations = [], selectedLocation = n
       loadLogs();
     } else {
       setStatusType('error');
-      setStatusMessage('Failed to send test alert.');
+      setStatusMessage(res?.message || 'Failed to send test alert.');
     }
     setTesting(false);
   };

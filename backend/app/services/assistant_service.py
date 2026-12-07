@@ -6,6 +6,7 @@ Adheres strictly to the M0-M4 zero-fabrication rules:
 - Citations, data freshness, and IST timestamps are included on every data-bearing answer.
 - Official disclaimer naming IMD, NDMA, and NCS as the sole statutory authorities is included.
 """
+import asyncio
 from datetime import datetime, timezone, timedelta
 import json
 import logging
@@ -49,12 +50,15 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
     if any(w in q_lower for w in ["here", "this district", "this place", "current district", "selected"]) and current_location:
         return current_location
 
-    # Common alias dictionary
+    # Common alias dictionary mapped to authoritative LGD district names
     aliases = {
         "bangalore": "Bengaluru Urban",
         "bengaluru": "Bengaluru Urban",
         "calcutta": "Kolkata",
-        "bombay": "Mumbai",
+        "bombay": "Mumbai City",
+        "mumbai": "Mumbai City",
+        "delhi": "New Delhi",
+        "new delhi": "New Delhi",
         "madras": "Chennai",
         "trivandrum": "Thiruvananthapuram",
         "cochin": "Ernakulam",
@@ -62,12 +66,18 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
         "calicut": "Kozhikode",
         "pondicherry": "Puducherry",
         "baramulla": "Baramula",
-        "leh": "Leh Ladakh",
+        "leh": "Leh",
         "vizag": "Visakhapatnam",
         "darjeeling": "Darjeeling",
-        "east sikkim": "East Sikkim",
-        "gangtok": "East Sikkim",
+        "east sikkim": "Gangtok",
+        "gangtok": "Gangtok",
+        "north sikkim": "Mangan",
+        "mangan": "Mangan",
         "shillong": "East Khasi Hills",
+        "munnar": "Idukki",
+        "ooty": "The Nilgiris",
+        "coorg": "Kodagu",
+        "joshimath": "Chamoli",
         "wayanad": "Wayanad",
         "idukki": "Idukki",
         "shimla": "Shimla",
@@ -91,21 +101,21 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
         if q_lower == name or q_lower == district:
             return loc
 
-    # 3. Substring / Word Boundary Search in query
-    for loc in locs:
+    # 3. Word Boundary Search in query (prefer official district records over Sector- sites)
+    ordered_locs = sorted(locs, key=lambda l: 1 if "Sector-" in l.get("name", "") else 0)
+    for loc in ordered_locs:
         name = loc.get("name", "").lower()
         district = loc.get("district", "").lower()
-        if len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", q_lower):
+        if len(name) >= 3 and re.search(rf"\b{re.escape(name)}\b", q_lower):
             return loc
-        if len(district) >= 4 and re.search(rf"\b{re.escape(district)}\b", q_lower):
+        if len(district) >= 3 and re.search(rf"\b{re.escape(district)}\b", q_lower):
             return loc
 
-    # 4. State match (return first prominent district in state)
-    for loc in locs:
+    # 4. State match (prefer Tier-1 non-sector district in state)
+    for loc in ordered_locs:
         state = loc.get("state", "").lower()
-        if len(state) >= 4 and re.search(rf"\b{re.escape(state)}\b", q_lower):
-            # Prefer curated or Tier 1 district
-            state_locs = [l for l in locs if l.get("state", "").lower() == state]
+        if len(state) >= 3 and re.search(rf"\b{re.escape(state)}\b", q_lower):
+            state_locs = [l for l in ordered_locs if l.get("state", "").lower() == state]
             tier1 = next((l for l in state_locs if l.get("coverage_tier") == "FULL_HAZARD_MONITORING" or l.get("has_prediction")), None)
             return tier1 or state_locs[0]
 
@@ -113,22 +123,23 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
 
 
 async def tool_get_current_weather(lat: float, lon: float, location_name: str) -> dict:
-    """Fetch live meteorological observations."""
+    """Fetch live meteorological observations (never substitutes 0.0 when offline)."""
     w = await fetch_live_weather(lat, lon)
     observed = w.get("observed") or {}
+    status = w.get("data_status", {}).get("status") or w.get("status") or "OFFLINE"
     return {
         "location": location_name,
         "coordinates": {"latitude": lat, "longitude": lon},
         "temperature_c": w.get("temperature"),
         "humidity_pct": w.get("humidity"),
         "wind_speed_kmh": w.get("wind_speed"),
-        "rainfall_1h_mm": observed.get("rainfall_1h", 0.0),
-        "rainfall_24h_mm": observed.get("rainfall_24h", 0.0),
-        "rainfall_7d_cumulative_mm": observed.get("rainfall_7d_cumulative", 0.0),
+        "rainfall_1h_mm": observed.get("rainfall_1h"),
+        "rainfall_24h_mm": observed.get("rainfall_24h"),
+        "rainfall_7d_cumulative_mm": observed.get("rainfall_7d_cumulative"),
         "soil_moisture_pct": w.get("soil_moisture_pct"),
-        "weather_condition": w.get("condition_text", "Clear"),
-        "data_status": w.get("data_status", {}).get("status", "LIVE"),
-        "source": "Open-Meteo Reconciled Telemetry",
+        "weather_condition": w.get("condition_text") or ("Telemetry Offline" if status == "OFFLINE" else "Unavailable"),
+        "data_status": status,
+        "source": w.get("source") or "Open-Meteo Reconciled Telemetry",
         "timestamp_ist": get_ist_now_str(),
     }
 
@@ -142,39 +153,71 @@ async def tool_get_weather_forecast(lat: float, lon: float, location_name: str, 
         "coordinates": {"latitude": lat, "longitude": lon},
         "forecast_days": forecast_5d,
         "rainfall_trend_7d": w.get("rainfall_trend_7d", []),
+        "data_status": w.get("status", "OFFLINE"),
         "source": "Open-Meteo Forecasting Engine",
         "timestamp_ist": get_ist_now_str(),
     }
 
 
 async def tool_get_hazard_assessment(loc: dict) -> dict:
-    """Compute / retrieve physical geomorphological susceptibility, ML risk, and satellite status."""
+    """Compute physical susceptibility, ML risk (only when rainfall is observed), and satellite status."""
     lat = loc["latitude"]
     lon = loc["longitude"]
-    weather = await fetch_live_weather(lat, lon)
-    satellite = await get_satellite_observation(loc)
+    weather, satellite = await asyncio.gather(
+        fetch_live_weather(lat, lon),
+        get_satellite_observation(loc),
+    )
 
     observed = (weather or {}).get("observed") or {}
-    features = dict(loc)
-    features.update({
-        "rainfall_1h": observed.get("rainfall_1h") or 0.0,
-        "rainfall_24h": observed.get("rainfall_24h") or 0.0,
-        "rainfall_7d_cumulative": observed.get("rainfall_7d_cumulative") or 0.0,
-        "rainfall_intensity": observed.get("rainfall_1h") or 0.0,
-    })
-    for k in ("snow_cover_pct", "snowmelt_rate", "bare_soil_pct", "vegetation_index"):
-        val = satellite.get(k)
-        if val is not None:
-            features[k] = val
+    rain_24h = observed.get("rainfall_24h")
+    weather_status = (weather or {}).get("status", "OFFLINE")
+    sat_status = (satellite or {}).get("status", "NO_DATA")
 
-    pred = predict_risk(features)
-
-    # Compute GSI/NDMA terrain susceptibility index if baseline
     slope_deg = float(loc.get("slope") or 15.0)
     elev_m = float(loc.get("elevation") or 500.0)
     slope_score = min(1.0, max(0.0, (slope_deg - 5.0) / 40.0))
     elev_score = min(1.0, max(0.0, (elev_m - 300.0) / 3200.0))
     terrain_susceptibility = round(min(0.95, max(0.05, (slope_score * 0.70) + (elev_score * 0.30))), 3)
+
+    if rain_24h is not None:
+        features = dict(loc)
+        features.update({
+            "rainfall_1h": observed.get("rainfall_1h") or 0.0,
+            "rainfall_24h": rain_24h,
+            "rainfall_7d_cumulative": observed.get("rainfall_7d_cumulative") or 0.0,
+            "rainfall_intensity": observed.get("rainfall_1h") or 0.0,
+        })
+        for k in ("snow_cover_pct", "snowmelt_rate", "bare_soil_pct", "vegetation_index"):
+            val = satellite.get(k)
+            if val is not None:
+                features[k] = val
+        pred = predict_risk(features)
+        hazard_status = "LIVE_MODEL"
+    elif sat_status == "FRESH" and satellite.get("vegetation_index") is not None:
+        sat_veg = float(satellite["vegetation_index"])
+        sat_bare = float(satellite.get("bare_soil_pct") or 0.0)
+        sat_fire = bool(satellite.get("fire_detected"))
+        sat_hazard = round(min(0.95, (slope_score * 0.40) + (max(0.0, 1.0 - sat_veg) * 0.25) + ((sat_bare / 100.0) * 0.20) + (0.15 if sat_fire else 0.0)), 3)
+        sat_cat = "High" if sat_hazard >= 0.60 else ("Moderate" if sat_hazard >= 0.35 else "Low")
+        pred = {
+            "hazard_index": sat_hazard,
+            "risk_category": sat_cat,
+            "flood_index": None,
+            "flood_risk_category": "NO_DATA",
+            "key_risk_factors": None,
+            "top_factors": {"slope": round(slope_score, 3), "vegetation": round(sat_veg, 3)},
+        }
+        hazard_status = "DEGRADED"
+    else:
+        pred = {
+            "hazard_index": None,
+            "risk_category": "NO_DATA",
+            "flood_index": None,
+            "flood_risk_category": "NO_DATA",
+            "key_risk_factors": None,
+            "top_factors": {},
+        }
+        hazard_status = "NO_DATA"
 
     return {
         "location": loc.get("name"),
@@ -182,37 +225,67 @@ async def tool_get_hazard_assessment(loc: dict) -> dict:
         "state": loc.get("state"),
         "elevation_m": elev_m,
         "slope_deg": slope_deg,
+        "hazard_status": hazard_status,
+        "weather_status": weather_status,
+        "satellite_status": sat_status,
         "hazard_index": pred.get("hazard_index"),
         "risk_category": pred.get("risk_category"),
         "flood_index": pred.get("flood_index"),
         "flood_risk_category": pred.get("flood_risk_category"),
+        "factor_of_safety": pred.get("factor_of_safety"),
         "terrain_susceptibility_score": terrain_susceptibility,
-        "key_risk_factors": pred.get("key_risk_factors", []),
+        "key_risk_factors": pred.get("key_risk_factors"),
         "top_factors": pred.get("top_factors", {}),
+        "rainfall_trend_7d": (weather or {}).get("rainfall_trend_7d", []),
         "satellite_observations": {
             "vegetation_ndvi": satellite.get("vegetation_index"),
             "bare_soil_pct": satellite.get("bare_soil_pct"),
             "snow_cover_pct": satellite.get("snow_cover_pct"),
-            "fire_hotspots_detected": satellite.get("fire_detected", False),
-            "satellite_source": satellite.get("source", "Copernicus Sentinel-2 / NASA FIRMS"),
+            "fire_hotspots_detected": satellite.get("fire_detected"),
+            "satellite_source": satellite.get("source", "pending"),
         },
-        "observed_rainfall_24h": observed.get("rainfall_24h", 0.0),
+        "observed_rainfall_24h": rain_24h,
         "timestamp_ist": get_ist_now_str(),
         "disclaimer": ADVISORY_NOTICE,
     }
 
 
-def tool_get_district_asi(loc: dict) -> dict:
-    """Compute Antecedent Saturation Index (ASI) from 10-day rainfall window."""
-    rainfall_24h = float(loc.get("rainfall_24h") or 0.0)
-    # 10-day decay calculation
-    asi = round(rainfall_24h * 1.45, 2)
+def tool_get_district_asi(loc: dict, weather: Optional[dict] = None) -> dict:
+    """Compute Antecedent Saturation Index (ASI) from real observed rainfall or DB history."""
+    from backend.app.core.database import SessionLocal
+    from backend.app.services.weather_reconciliation import WeatherReconciliationService
+
+    asi: Optional[float] = None
+    trend = (weather or {}).get("rainfall_trend_7d") or []
+    if trend:
+        daily_vals = [d.get("rainfall_mm") for d in reversed(trend)]
+        asi = WeatherReconciliationService.calculate_asi(daily_vals)
+
+    if asi is None and loc.get("id"):
+        try:
+            with SessionLocal() as db:
+                asi = WeatherReconciliationService.compute_district_asi(int(loc["id"]), db)
+        except Exception:
+            pass
+
+    if asi is None and loc.get("rainfall_24h") is not None:
+        asi = WeatherReconciliationService.calculate_asi([float(loc["rainfall_24h"])])
+
+    if asi is None:
+        status = "Unavailable (No Observed Rainfall)"
+    elif asi > 50:
+        status = "High Saturation"
+    elif asi > 20:
+        status = "Moderate Saturation"
+    else:
+        status = "Normal"
+
     return {
         "district": loc.get("district") or loc.get("name"),
         "state": loc.get("state"),
         "antecedent_saturation_index_mm": asi,
         "decay_factor": 0.85,
-        "saturation_status": "High Saturation" if asi > 50 else "Moderate Saturation" if asi > 20 else "Normal",
+        "saturation_status": status,
         "timestamp_ist": get_ist_now_str(),
     }
 
@@ -447,6 +520,48 @@ async def execute_grounded_fallback(
         )
         return reply, sources, tools_used, resolved_loc
 
+    # 1.8. Multi-region weather / rainfall comparison (e.g. "Compare rainfall in Kerala vs Uttarakhand")
+    if any(k in q for k in ["compare", " vs ", "versus"]) and any(
+        k in q for k in ["rain", "weather", "forecast", "temperature", "precipitation", "climate"]
+    ):
+        from backend.app.api.routes import get_all_cached_locations
+        locs = get_all_cached_locations()
+        split_parts = re.split(r"\bvs\.?\b|\bversus\b|\band\b", q, maxsplit=1)
+        loc_a = resolve_location(split_parts[0], current_location) if split_parts else resolved_loc
+        loc_b = resolve_location(split_parts[1], None) if len(split_parts) > 1 else None
+
+        if loc_a and loc_b and loc_a.get("id") == loc_b.get("id"):
+            # Pick a distinct benchmark district in another state
+            loc_b = next((l for l in locs if l.get("state") != loc_a.get("state") and l.get("coverage_tier") == "FULL_HAZARD_MONITORING"), locs[0])
+
+        targets = [l for l in (loc_a, loc_b) if l]
+        tools_used.extend(["resolve_location", "get_current_weather"])
+        weather_results = await asyncio.gather(
+            *(tool_get_current_weather(float(t["latitude"]), float(t["longitude"]), f"{t['name']}, {t['state']}") for t in targets)
+        )
+        if any(w.get("data_status") != "OFFLINE" for w in weather_results):
+            sources.append("Open-Meteo Live API")
+        else:
+            sources.append("Open-Meteo (Offline)")
+
+        rows = []
+        for t, w in zip(targets, weather_results):
+            temp_s = f"{w['temperature_c']}°C" if w.get("temperature_c") is not None else "Offline"
+            r24_s = f"{w['rainfall_24h_mm']} mm" if w.get("rainfall_24h_mm") is not None else "No Data"
+            r7d_s = f"{w['rainfall_7d_cumulative_mm']} mm" if w.get("rainfall_7d_cumulative_mm") is not None else "No Data"
+            rows.append(f"| **{t['name']}** ({t['state']}) | {w['weather_condition']} | {temp_s} | {r24_s} | {r7d_s} |")
+
+        reply = (
+            f"### 🌦️ Meteorological Comparison\n\n"
+            f"**Timestamp:** {get_ist_now_str()}\n\n"
+            f"| Benchmark District | Condition | Temperature | Past 24h Rain | 7-Day Cumulative |\n"
+            f"| :--- | :--- | :--- | :--- | :--- |\n"
+            + "\n".join(rows) +
+            f"\n\n> [!NOTE]\n"
+            f"> Ground meteorological comparison from Open-Meteo. Official bulletins are issued exclusively by IMD."
+        )
+        return reply, sources, tools_used, loc_a
+
     # 2. Ranking / Comparison across districts
     if any(k in q for k in ["top 5", "top 10", "rank", "highest risk", "most prone", "compare", "worst", "vulnerable"]):
         tools_used.append("rank_districts_by_risk")
@@ -514,34 +629,56 @@ async def execute_grounded_fallback(
     # 4. Weather & Rainfall Forecast (e.g. "rain tomorrow", "forecast", "weather in Wayanad")
     if any(k in q for k in ["rain", "tomorrow", "forecast", "weather", "temperature", "temp", "wind", "humidity", "precipitation", "cloud"]):
         tools_used.extend(["resolve_location", "get_current_weather", "get_weather_forecast"])
-        sources.append("Open-Meteo Live API")
-        
+
         loc_name = resolved_loc.get("name") if resolved_loc else "Selected District"
         loc_state = resolved_loc.get("state", "")
         lat = resolved_loc.get("latitude", 27.33) if resolved_loc else 27.33
         lon = resolved_loc.get("longitude", 88.61) if resolved_loc else 88.61
 
-        w = await tool_get_current_weather(lat, lon, f"{loc_name}, {loc_state}")
-        f = await tool_get_weather_forecast(lat, lon, f"{loc_name}, {loc_state}", days=5)
+        w, f = await asyncio.gather(
+            tool_get_current_weather(lat, lon, f"{loc_name}, {loc_state}"),
+            tool_get_weather_forecast(lat, lon, f"{loc_name}, {loc_state}", days=5),
+        )
+        if w.get("data_status") != "OFFLINE":
+            sources.append("Open-Meteo Live API")
+        else:
+            sources.append("Open-Meteo (Offline)")
 
         forecast_rows = []
         for day in f.get("forecast_days", []):
-            p_sum = day.get("precipitation_sum", 0.0)
-            p_badge = f"🌧️ **{p_sum} mm**" if p_sum > 10 else f"{p_sum} mm"
-            forecast_rows.append(f"| {day.get('day')} ({day.get('date', '')[-5:]}) | {day.get('condition')} | {day.get('temp_max')}°C / {day.get('temp_min')}°C | {p_badge} |")
+            p_sum = day.get("rainfall_mm") if day.get("rainfall_mm") is not None else day.get("precipitation_sum")
+            if p_sum is None:
+                p_badge = "N/A"
+            elif float(p_sum) > 10:
+                p_badge = f"🌧️ **{p_sum} mm**"
+            else:
+                p_badge = f"{p_sum} mm"
+            t_max = f"{day.get('temp_max')}°C" if day.get("temp_max") is not None else "N/A"
+            t_min = f"{day.get('temp_min')}°C" if day.get("temp_min") is not None else "N/A"
+            forecast_rows.append(f"| {day.get('day')} ({day.get('date', '')[-5:]}) | {day.get('condition') or 'N/A'} | {t_max} / {t_min} | {p_badge} |")
+
+        temp_str = f"{w['temperature_c']}°C" if w.get("temperature_c") is not None else "Offline (No Data)"
+        hum_str = f"{w['humidity_pct']}%" if w.get("humidity_pct") is not None else "No Data"
+        wind_str = f"{w['wind_speed_kmh']} km/h" if w.get("wind_speed_kmh") is not None else "No Data"
+        r24_str = f"**{w['rainfall_24h_mm']} mm**" if w.get("rainfall_24h_mm") is not None else "**No Data (Telemetry Offline)**"
+        r7d_str = f"{w['rainfall_7d_cumulative_mm']} mm" if w.get("rainfall_7d_cumulative_mm") is not None else "No Data"
+        soil_str = f"{w['soil_moisture_pct']}%" if w.get("soil_moisture_pct") is not None else "N/A"
+        forecast_section = (
+            "**5-Day Outlook & Rainfall Forecast:**\n\n"
+            "| Day | Condition | Max / Min Temp | Expected Rain |\n"
+            "| :--- | :--- | :--- | :--- |\n"
+            + "\n".join(forecast_rows)
+        ) if forecast_rows else "**5-Day Outlook:** Forecast unavailable while meteorological feed is offline."
 
         reply = (
             f"### 🌦️ Meteorological Report: **{loc_name}**, {loc_state}\n\n"
             f"**Current Observations (as of {w['timestamp_ist']}):**\n"
-            f"- **Weather:** {w['weather_condition']}\n"
-            f"- **Temperature:** {w['temperature_c']}°C (Humidity: {w['humidity_pct']}%, Wind: {w['wind_speed_kmh']} km/h)\n"
-            f"- **Past 24h Precipitation:** **{w['rainfall_24h_mm']} mm**\n"
-            f"- **7-Day Cumulative Rainfall:** {w['rainfall_7d_cumulative_mm']} mm\n"
-            f"- **Estimated Soil Moisture:** {w['soil_moisture_pct'] if w['soil_moisture_pct'] is not None else 'N/A'}%\n\n"
-            f"**5-Day Outlook & Rainfall Forecast:**\n\n"
-            f"| Day | Condition | Max / Min Temp | Expected Rain |\n"
-            f"| :--- | :--- | :--- | :--- |\n"
-            + "\n".join(forecast_rows) +
+            f"- **Weather:** {w['weather_condition']} *(Status: {w['data_status']})*\n"
+            f"- **Temperature:** {temp_str} (Humidity: {hum_str}, Wind: {wind_str})\n"
+            f"- **Past 24h Precipitation:** {r24_str}\n"
+            f"- **7-Day Cumulative Rainfall:** {r7d_str}\n"
+            f"- **Estimated Soil Moisture:** {soil_str}\n\n"
+            f"{forecast_section}"
             f"\n\n> [!NOTE]\n"
             f"> Data ingested directly from Open-Meteo calibrated grid (Timezone: Asia/Kolkata). IMD remains the sole statutory authority for official meteorological alerts."
         )
@@ -549,30 +686,53 @@ async def execute_grounded_fallback(
 
     # 5. Landslide Hazard & Physical Assessment (Default deep inspection)
     tools_used.extend(["resolve_location", "get_hazard_assessment", "get_district_asi"])
-    sources.extend(["Open-Meteo Telemetry", "Copernicus Sentinel-2", "NASA FIRMS", "XGBoost Hazard Model"])
 
     loc_name = resolved_loc.get("name") if resolved_loc else "Selected Location"
     loc_state = resolved_loc.get("state", "")
     hazard = await tool_get_hazard_assessment(resolved_loc)
-    asi = tool_get_district_asi(resolved_loc)
+    asi = tool_get_district_asi(resolved_loc, weather={"rainfall_trend_7d": hazard.get("rainfall_trend_7d", [])})
 
-    risk_badge = "🔴 **HIGH HAZARD**" if hazard.get("risk_category") == "High" else "🟡 **MODERATE HAZARD**" if hazard.get("risk_category") == "Moderate" else "🟢 **LOW HAZARD / PLAINS**"
-    
+    sources.append("LGD 788 Database")
+    if hazard.get("weather_status") != "OFFLINE":
+        sources.append("Open-Meteo Telemetry")
+    if hazard.get("hazard_status") == "LIVE_MODEL":
+        sources.append("XGBoost Hazard Model")
+    if hazard.get("satellite_status") in ("FRESH", "RECENT"):
+        sources.append(hazard["satellite_observations"].get("satellite_source") or "Copernicus / NASA FIRMS")
+
+    cat = hazard.get("risk_category")
+    if cat == "Critical":
+        risk_badge = "🔴 **CRITICAL HAZARD**"
+    elif cat == "High":
+        risk_badge = "🟠 **HIGH HAZARD**"
+    elif cat == "Moderate":
+        risk_badge = "🟡 **MODERATE HAZARD**"
+    elif cat == "Low":
+        risk_badge = "🟢 **LOW HAZARD**"
+    else:
+        risk_badge = "⚪ **AWAITING LIVE WEATHER OBSERVATION (TERRAIN BASELINE ONLY)**"
+
     sat = hazard.get("satellite_observations", {})
-    veg_txt = f"{sat.get('vegetation_ndvi'):.2f}" if sat.get("vegetation_ndvi") is not None else "N/A"
-    soil_txt = f"{sat.get('bare_soil_pct')}%" if sat.get("bare_soil_pct") is not None else "N/A"
-    fire_txt = "🔥 Active Fire Hotspots Detected" if sat.get("fire_hotspots_detected") else "None Detected"
+    veg_txt = f"{sat.get('vegetation_ndvi'):.2f}" if sat.get("vegetation_ndvi") is not None else "No Data"
+    soil_txt = f"{sat.get('bare_soil_pct')}%" if sat.get("bare_soil_pct") is not None else "No Data"
+    fire_val = sat.get("fire_hotspots_detected")
+    fire_txt = "🔥 Active Fire Hotspots Detected" if fire_val is True else ("None Detected" if fire_val is False else "No Data")
+    haz_idx_txt = f"**{hazard['hazard_index']}** ({cat})" if hazard.get("hazard_index") is not None else "**NO DATA** (Weather offline — zero-fabrication policy)"
+    rain_txt = f"{hazard['observed_rainfall_24h']} mm" if hazard.get("observed_rainfall_24h") is not None else "Offline / No Data"
+    asi_txt = f"{asi['antecedent_saturation_index_mm']} mm ({asi['saturation_status']})" if asi.get("antecedent_saturation_index_mm") is not None else asi["saturation_status"]
+    fos_txt = f"{hazard['factor_of_safety']}" if hazard.get("factor_of_safety") is not None else "N/A"
 
     reply = (
         f"### 🏔️ Multi-Hazard Intelligence Brief: **{loc_name}**, {loc_state}\n\n"
         f"**Timestamp:** {hazard['timestamp_ist']}\n"
         f"**Status:** {risk_badge}\n\n"
         f"**Physical Geomorphology & Hazard Metrics:**\n"
-        f"- **Landslide Hazard Probability:** **{hazard.get('hazard_index', 'N/A')}** ({hazard.get('risk_category')})\n"
-        f"- **Terrain Susceptibility Score:** {hazard.get('terrain_susceptibility_score')}/1.000 (Slope: {hazard['slope_deg']}°, Elev: {int(hazard['elevation_m'])}m)\n"
-        f"- **Antecedent Saturation (ASI):** {asi['antecedent_saturation_index_mm']} mm ({asi['saturation_status']})\n"
-        f"- **Observed 24h Rainfall:** {hazard['observed_rainfall_24h']} mm\n"
-        f"- **Flash Flood Category:** {hazard.get('flood_risk_category', 'Low')}\n\n"
+        f"- **Landslide Hazard Index (Uncalibrated):** {haz_idx_txt}\n"
+        f"- **Terrain Susceptibility Score:** {hazard['terrain_susceptibility_score']}/1.000 (Slope: {hazard['slope_deg']}°, Elev: {int(hazard['elevation_m'])}m)\n"
+        f"- **Factor of Safety (FoS):** {fos_txt}\n"
+        f"- **Antecedent Saturation (ASI):** {asi_txt}\n"
+        f"- **Observed 24h Rainfall:** {rain_txt}\n"
+        f"- **Flash Flood Category:** {hazard.get('flood_risk_category') or 'NO DATA'}\n\n"
         f"**Copernicus & NASA Satellite Telemetry:**\n"
         f"- **Vegetation Index (NDVI):** {veg_txt}\n"
         f"- **Bare Soil Fraction:** {soil_txt}\n"
@@ -701,9 +861,10 @@ async def run_gemini_grounded_chat(
         lon = float(resolved_loc.get("longitude", 88.61))
         try:
             w_task = tool_get_current_weather(lat, lon, resolved_loc.get("name", "District"))
+            f_task = tool_get_weather_forecast(lat, lon, resolved_loc.get("name", "District"), days=5)
             haz_task = tool_get_hazard_assessment(resolved_loc)
-            w_res, haz_res = await asyncio.gather(w_task, haz_task, return_exceptions=True)
-            
+            w_res, f_res, haz_res = await asyncio.gather(w_task, f_task, haz_task, return_exceptions=True)
+
             if not isinstance(w_res, Exception) and w_res:
                 sources.append("Open-Meteo Reconciled Live Feed")
                 live_ctx += (
@@ -711,6 +872,8 @@ async def run_gemini_grounded_chat(
                     f"Rain 24h: {w_res.get('rainfall_24h_mm')} mm, Rain 1h: {w_res.get('rainfall_1h_mm')} mm, "
                     f"Soil Moisture: {w_res.get('soil_moisture_pct')}%, Condition: {w_res.get('weather_condition')}]"
                 )
+            if not isinstance(f_res, Exception) and f_res and f_res.get("forecast_days"):
+                live_ctx += f"\n[FORECAST 5D: {json.dumps(f_res['forecast_days'])}]"
             if not isinstance(haz_res, Exception) and haz_res:
                 sources.extend(["XGBoost Hazard Model", "Copernicus Sentinel-2", "NASA FIRMS"])
                 live_ctx += (
@@ -722,7 +885,8 @@ async def run_gemini_grounded_chat(
             logger.debug("Fast telemetry pre-fetch skipped: %s", e)
 
     model = settings.LLM_MODEL or "gemini-1.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gemini_headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
     # Build conversation contents
     contents = []
@@ -743,6 +907,7 @@ async def run_gemini_grounded_chat(
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": contents,
+        "tools": [{"functionDeclarations": GEMINI_TOOLS_SCHEMA}],
         "generationConfig": {
             "temperature": 0.15,
             "maxOutputTokens": 800,
@@ -752,7 +917,7 @@ async def run_gemini_grounded_chat(
     try:
         # Strict 5.5s timeout prevents long hangs and guarantees rapid responses
         async with httpx.AsyncClient(timeout=5.5) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, json=payload, headers=gemini_headers)
             if resp.status_code == 200:
                 data = resp.json()
                 candidates = data.get("candidates", [])
@@ -768,15 +933,92 @@ async def run_gemini_grounded_chat(
     return await execute_grounded_fallback(message, current_location, history)
 
 
+async def run_openai_grounded_chat(
+    message: str,
+    current_location: Optional[dict] = None,
+    history: Optional[List[dict]] = None,
+    *,
+    endpoint_url: str = "https://api.openai.com/v1/chat/completions",
+    default_model: str = "gpt-4o-mini",
+    provider_label: str = "openai",
+) -> Tuple[str, List[str], List[str], Optional[dict]]:
+    """Execute grounded LLM generation via an OpenAI-compatible Chat Completions API."""
+    api_key = settings.LLM_API_KEY
+    if not api_key:
+        return await execute_grounded_fallback(message, current_location, history)
+
+    resolved_loc = resolve_location(message, current_location)
+    sources: List[str] = ["LGD 788 Database"]
+    tools_used: List[str] = ["resolve_location"]
+    live_ctx = ""
+    if resolved_loc:
+        lat = float(resolved_loc.get("latitude", 27.33))
+        lon = float(resolved_loc.get("longitude", 88.61))
+        w_res, f_res, haz_res = await asyncio.gather(
+            tool_get_current_weather(lat, lon, resolved_loc.get("name", "District")),
+            tool_get_weather_forecast(lat, lon, resolved_loc.get("name", "District"), days=5),
+            tool_get_hazard_assessment(resolved_loc),
+            return_exceptions=True,
+        )
+        if not isinstance(w_res, Exception) and w_res:
+            sources.append("Open-Meteo Live" if w_res.get("data_status") != "OFFLINE" else "Open-Meteo (Offline)")
+            live_ctx += f"\n[WEATHER: {json.dumps(w_res)}]"
+        if not isinstance(f_res, Exception) and f_res and f_res.get("forecast_days"):
+            live_ctx += f"\n[FORECAST_5D: {json.dumps(f_res['forecast_days'])}]"
+        if not isinstance(haz_res, Exception) and haz_res:
+            live_ctx += f"\n[HAZARD: {json.dumps(haz_res)}]"
+
+    msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for turn in (history or [])[-3:]:
+        msgs.append({"role": "user" if turn.get("role") == "user" else "assistant", "content": turn.get("content", "")})
+    msgs.append({"role": "user", "content": f"{live_ctx}\n{message}"})
+
+    model_name = settings.LLM_MODEL or default_model
+    if provider_label == "openrouter" and model_name == "gemini-1.5-flash":
+        model_name = default_model
+
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    if provider_label == "openrouter":
+        headers["X-Title"] = "LANDSAFE-NER"
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(
+                endpoint_url,
+                headers=headers,
+                json={"model": model_name, "messages": msgs, "temperature": 0.15, "max_tokens": 800},
+            )
+            if resp.status_code == 200:
+                text = resp.json().get("choices", [{}])[0].get("message", {}).get("content")
+                if text:
+                    tools_used.append(f"{provider_label}_grounded_synthesis")
+                    return text, sources, tools_used, resolved_loc
+    except Exception as ex:
+        logger.debug("%s fallback triggered: %s", provider_label, ex)
+
+    return await execute_grounded_fallback(message, current_location, history)
+
+
 async def generate_assistant_response(
     message: str,
     current_location: Optional[dict] = None,
     history: Optional[List[dict]] = None,
 ) -> Dict[str, Any]:
     """Unified entry point for AI Weather & Hazard Assistant."""
-    import asyncio
-    if settings.LLM_PROVIDER.lower() == "gemini" and settings.LLM_API_KEY:
+    provider = settings.LLM_PROVIDER.lower()
+    if provider == "gemini" and settings.LLM_API_KEY:
         reply, sources, tools, loc = await run_gemini_grounded_chat(message, current_location, history)
+    elif provider == "openai" and settings.LLM_API_KEY:
+        reply, sources, tools, loc = await run_openai_grounded_chat(message, current_location, history)
+    elif provider == "openrouter" and settings.LLM_API_KEY:
+        reply, sources, tools, loc = await run_openai_grounded_chat(
+            message,
+            current_location,
+            history,
+            endpoint_url="https://openrouter.ai/api/v1/chat/completions",
+            default_model="openrouter/free",
+            provider_label="openrouter",
+        )
     else:
         reply, sources, tools, loc = await execute_grounded_fallback(message, current_location, history)
 

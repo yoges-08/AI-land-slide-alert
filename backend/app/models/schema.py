@@ -4,7 +4,20 @@ Every observed quantity is nullable with no default, so absence renders as
 NO DATA.
 """
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+import phonenumbers
+
+
+def normalize_phone(raw: str, default_region: str = "IN") -> str:
+    """Return the phone number in E.164 format (e.g. +919876543210) or raise ValueError."""
+    try:
+        parsed = phonenumbers.parse(raw.strip(), default_region)
+    except phonenumbers.NumberParseException:
+        raise ValueError("Invalid phone number")
+    if not phonenumbers.is_valid_number(parsed):
+        raise ValueError("Invalid phone number")
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
 class KeyRiskFactors(BaseModel):
@@ -92,6 +105,10 @@ class PredictResponse(BaseModel):
     risk_category: str
     flood_index: Optional[float] = None
     flood_risk_category: Optional[str] = None
+    key_risk_factors: Optional[KeyRiskFactors] = None
+    factor_of_safety: Optional[float] = None
+    model_uncertainty: Optional[float] = None
+    calibration: Optional[str] = "UNCALIBRATED"
     top_factors: Dict[str, float]
     shap_values: Optional[Dict[str, float]] = None
     disclaimer: str
@@ -142,13 +159,32 @@ class SimulateWhatIfResponse(BaseModel):
 
 class NotificationSubscribeRequest(BaseModel):
     phone_number: str = Field(..., min_length=7, max_length=20)
-    district: Optional[str] = "All Districts"
-    name: Optional[str] = "Citizen"
+    district: Optional[str] = Field(default="All Districts", max_length=100)
+    name: Optional[str] = Field(default="Citizen", max_length=100)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_phone(cls, v: str) -> str:
+        return normalize_phone(v)
 
 
 class NotificationTestRequest(BaseModel):
     phone_number: str = Field(..., min_length=7, max_length=20)
-    district: Optional[str] = "Wayanad"
+    district: Optional[str] = Field(default="Wayanad", max_length=100)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_phone(cls, v: str) -> str:
+        return normalize_phone(v)
+
+
+class NotificationUnsubscribeRequest(BaseModel):
+    phone_number: str = Field(..., min_length=7, max_length=20)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _validate_phone(cls, v: str) -> str:
+        return normalize_phone(v)
 
 
 

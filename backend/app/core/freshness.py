@@ -10,10 +10,15 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from backend.app.core.config import FRESHNESS_MULTIPLIERS, SOURCE_CADENCE
+from backend.app.core.config import FRESHNESS_MULTIPLIERS, SOURCE_CADENCE, SOURCE_ID_ALIASES
 
 FRESH, RECENT, AGING, STALE, OFFLINE = "FRESH", "RECENT", "AGING", "STALE", "OFFLINE"
 NO_DATA = "NO_DATA"
+
+
+def _canonical_source_key(source_key: str) -> str:
+    key = (source_key or "").strip().lower()
+    return SOURCE_ID_ALIASES.get(key, key)
 
 
 def utcnow() -> datetime:
@@ -31,7 +36,7 @@ def freshness_tier(source_key: str, observed_at: Optional[datetime],
     """
     if observed_at is None:
         return NO_DATA
-    cfg = SOURCE_CADENCE.get(source_key)
+    cfg = SOURCE_CADENCE.get(_canonical_source_key(source_key))
     if cfg is None:
         return NO_DATA
     if observed_at.tzinfo is None:
@@ -48,7 +53,7 @@ def freshness_tier(source_key: str, observed_at: Optional[datetime],
 
 
 def liveness(source_key: str) -> str:
-    cfg = SOURCE_CADENCE.get(source_key)
+    cfg = SOURCE_CADENCE.get(_canonical_source_key(source_key))
     return cfg["liveness"] if cfg else "LATEST_AVAILABLE"
 
 

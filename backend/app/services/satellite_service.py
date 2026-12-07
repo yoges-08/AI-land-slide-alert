@@ -26,16 +26,28 @@ _SAT_CACHE_MAX_SIZE: int = 150  # Max 150 entries (~1.5 MB)
 
 # Shared HTTP client for satellite requests
 _SHARED_SAT_CLIENT: Optional[httpx.AsyncClient] = None
+_SHARED_SAT_LOOP: Any = None
 
 
 async def _get_sat_http_client() -> httpx.AsyncClient:
-    """Get or create shared HTTP client for satellite requests."""
-    global _SHARED_SAT_CLIENT
-    if _SHARED_SAT_CLIENT is None or _SHARED_SAT_CLIENT.is_closed:
+    """Get or create shared HTTP client bound to the current running event loop."""
+    global _SHARED_SAT_CLIENT, _SHARED_SAT_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if (
+        _SHARED_SAT_CLIENT is None
+        or _SHARED_SAT_CLIENT.is_closed
+        or (loop is not None and _SHARED_SAT_LOOP is not None and _SHARED_SAT_LOOP is not loop)
+    ):
         _SHARED_SAT_CLIENT = httpx.AsyncClient(
             timeout=15.0,
             limits=httpx.Limits(max_connections=5, max_keepalive_connections=2),
         )
+        _SHARED_SAT_LOOP = loop
+    elif _SHARED_SAT_LOOP is None and loop is not None:
+        _SHARED_SAT_LOOP = loop
     return _SHARED_SAT_CLIENT
 
 
@@ -115,11 +127,20 @@ _PENDING_REASON = (
     "Derived heuristics were removed in M0."
 )
 
+# Shared CDSE OAuth token cache to avoid repeated token handshakes per location
+_CDSE_TOKEN: Optional[str] = None
+_CDSE_TOKEN_EXPIRY: float = 0.0
 
-async def _fetch_sentinel2_indices(lat: float, lon: float) -> Optional[Dict[str, Any]]:
-    """Fetch NDVI and bare soil from Copernicus Sentinel-2 via CDSE APIs."""
+
+async def _get_cdse_token() -> Optional[str]:
+    """Fetch or reuse cached Copernicus CDSE OAuth2 client_credentials token."""
+    global _CDSE_TOKEN, _CDSE_TOKEN_EXPIRY
     if not settings.CDSE_CLIENT_ID or not settings.CDSE_CLIENT_SECRET:
         return None
+
+    now = time.time()
+    if _CDSE_TOKEN and now < _CDSE_TOKEN_EXPIRY:
+        return _CDSE_TOKEN
 
     try:
         client = await _get_sat_http_client()
@@ -129,14 +150,31 @@ async def _fetch_sentinel2_indices(lat: float, lon: float) -> Optional[Dict[str,
                 "grant_type": "client_credentials",
                 "client_id": settings.CDSE_CLIENT_ID,
                 "client_secret": settings.CDSE_CLIENT_SECRET,
-            }
+            },
         )
         if token_resp.status_code != 200:
             logger.debug("CDSE token request returned HTTP %d", token_resp.status_code)
             return None
-        access_token = token_resp.json().get("access_token")
-        if not access_token:
-            return None
+        data = token_resp.json()
+        access_token = data.get("access_token")
+        if access_token:
+            expires_in = float(data.get("expires_in", 600) or 600)
+            _CDSE_TOKEN = access_token
+            _CDSE_TOKEN_EXPIRY = now + max(60.0, expires_in - 60.0)
+            return access_token
+    except Exception as exc:
+        logger.debug("CDSE token fetch failed: %s", exc)
+    return None
+
+
+async def _fetch_sentinel2_indices(lat: float, lon: float) -> Optional[Dict[str, Any]]:
+    """Fetch NDVI and bare soil from Copernicus Sentinel-2 via CDSE APIs."""
+    access_token = await _get_cdse_token()
+    if not access_token:
+        return None
+
+    try:
+        client = await _get_sat_http_client()
 
         end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=20)
@@ -213,8 +251,8 @@ function evaluatePixel(sample) {
             return None
 
         return {
-            "vegetation_index": round(ndvi_val, 3) if ndvi_val is not None else 0.65,
-            "bare_soil_pct": round(bare_pct * 100, 1) if bare_pct is not None else 20.0,
+            "vegetation_index": round(ndvi_val, 3) if ndvi_val is not None else None,
+            "bare_soil_pct": round(bare_pct * 100, 1) if bare_pct is not None else None,
             "source": "Copernicus Sentinel-2 L2A",
             "observed_at": latest.get("interval", {}).get("to"),
         }
@@ -225,24 +263,12 @@ function evaluatePixel(sample) {
 
 async def _fetch_sentinel1_sar(lat: float, lon: float) -> Optional[Dict[str, Any]]:
     """Fetch flood/snow/moisture indicators from Copernicus Sentinel-1 SAR via CDSE Statistics API."""
-    if not settings.CDSE_CLIENT_ID or not settings.CDSE_CLIENT_SECRET:
+    access_token = await _get_cdse_token()
+    if not access_token:
         return None
 
     try:
         client = await _get_sat_http_client()
-        token_resp = await client.post(
-            "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token",
-            data={
-                "grant_type": "client_credentials",
-                "client_id": settings.CDSE_CLIENT_ID,
-                "client_secret": settings.CDSE_CLIENT_SECRET,
-            }
-        )
-        if token_resp.status_code != 200:
-            return None
-        access_token = token_resp.json().get("access_token")
-        if not access_token:
-            return None
 
         end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=14)
@@ -367,6 +393,10 @@ _BHOONIDHI_TOKEN_EXPIRY: float = 0.0
 async def _fetch_bhoonidhi_token() -> Optional[str]:
     """Obtain or refresh JWT access token for ISRO NRSC Bhoonidhi OpenSearch/STAC API."""
     global _BHOONIDHI_TOKEN, _BHOONIDHI_TOKEN_EXPIRY
+    api_key = getattr(settings, "BHOONIDHI_API_KEY", "")
+    if api_key and api_key != "pending_manual_nrsc_approval" and len(api_key) > 20:
+        return api_key
+
     if not settings.BHOONIDHI_USER_ID or not settings.BHOONIDHI_PASSWORD:
         return None
 
@@ -412,13 +442,21 @@ async def _fetch_bhoonidhi_scenes(lat: float, lon: float) -> Optional[Dict[str, 
         start_date = end_date - timedelta(days=30)
 
         search_payload = {
+            "collections": [
+                "NISAR_SSAR_GSLC",
+                "ResourceSat-2A_LISS4-MX70_L2",
+                "ResourceSat-2A_LISS3_L2",
+                "EOS-04_SAR-FRS1_L2A",
+                "Sentinel-1A_SAR-IW_GRD",
+                "EOS-06_OCM-LAC_L2C-NDVI",
+            ],
             "bbox": [lon - bbox_delta, lat - bbox_delta, lon + bbox_delta, lat + bbox_delta],
             "datetime": f"{start_date.strftime('%Y-%m-%d')}T00:00:00Z/{end_date.strftime('%Y-%m-%d')}T23:59:59Z",
             "limit": 5,
         }
 
         resp = await client.post(
-            "https://bhoonidhi-api.nrsc.gov.in/stac/search",
+            "https://bhoonidhi-api.nrsc.gov.in/data/search",
             json=search_payload,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         )
@@ -433,10 +471,16 @@ async def _fetch_bhoonidhi_scenes(lat: float, lon: float) -> Optional[Dict[str, 
         latest_feature = features[0]
         props = latest_feature.get("properties", {})
         assets = latest_feature.get("assets", {})
+        instruments = props.get("instruments")
+        sensor = (
+            instruments[0] if isinstance(instruments, list) and instruments
+            else props.get("Instrument") or props.get("sensor") or "LISS-4"
+        )
 
         return {
-            "satellite": props.get("platform") or props.get("satellite", "Resourcesat/Cartosat"),
-            "sensor": props.get("instruments", ["LISS-4"])[0] if isinstance(props.get("instruments"), list) else props.get("sensor", "LISS-4"),
+            "satellite": props.get("Platform") or props.get("platform") or props.get("satellite") or latest_feature.get("collection", "Resourcesat/Cartosat"),
+            "sensor": sensor,
+            "collection": latest_feature.get("collection"),
             "acquisition_date": props.get("datetime") or props.get("acquisition_date"),
             "cloud_cover_pct": props.get("eo:cloud_cover") or props.get("cloud_cover"),
             "scene_id": latest_feature.get("id", "Unknown"),

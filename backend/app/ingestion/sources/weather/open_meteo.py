@@ -44,13 +44,16 @@ class OpenMeteoSource(BaseSource):
 
         lat = kwargs.get("latitude")
         lon = kwargs.get("longitude")
-        district_id = kwargs.get("district_id", 1)
+        district_id = kwargs.get("district_id")
 
         if lat is None or lon is None:
-            # Default to primary Tier-1 benchmark (Gangtok) for automated scheduled cycles
+            # Default to primary Tier-1 benchmark Gangtok (LGD district_id=266, not 1=Anantnag)
             lat = 27.3389
             lon = 88.6065
-            district_id = 1
+            if district_id is None:
+                district_id = 266
+        elif district_id is None:
+            district_id = 266
 
         params = {
             "latitude": lat,
@@ -65,23 +68,23 @@ class OpenMeteoSource(BaseSource):
             "forecast_days": 6,
         }
 
-        # Check if already in live weather cache to conserve quota and avoid 429
+        # Reuse shared live weather cache when fresh to conserve quota and avoid 429
         from backend.app.services.weather_service import fetch_live_weather
         live = await fetch_live_weather(lat, lon)
-        if live.get("status") == "LIVE":
+        if live.get("status") in ("FRESH", "RECENT") and live.get("observed"):
+            obs = live["observed"]
             return {
-                "latitude": lat,
-                "longitude": lon,
-                "current": {
-                    "temperature_2m": live.get("temperature"),
-                    "relative_humidity_2m": live.get("humidity"),
-                    "precipitation": live.get("rainfall_1h"),
-                    "wind_speed_10m": live.get("wind_speed"),
-                },
-                "hourly": {
-                    "precipitation": [live.get("rainfall_1h", 0.0)],
-                },
-                "_meta": {"district_id": district_id, "lat": lat, "lon": lon},
+                "observation_time": obs.get("observed_at") or utcnow().isoformat(),
+                "measurements": [{
+                    "district_id": district_id,
+                    "temperature_c": obs.get("temperature"),
+                    "relative_humidity_pct": obs.get("humidity"),
+                    "wind_speed_kmh": obs.get("wind_speed"),
+                    "rainfall_1h_mm": obs.get("rainfall_1h"),
+                    "rainfall_24h_mm": obs.get("rainfall_24h"),
+                    "rainfall_7d_cumulative_mm": obs.get("rainfall_7d_cumulative"),
+                    "quality_flag": live.get("data_status", {}).get("provenance", {}).get("quality_flag", "NOMINAL"),
+                }],
             }
 
         try:

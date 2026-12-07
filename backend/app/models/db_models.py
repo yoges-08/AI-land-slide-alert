@@ -296,6 +296,18 @@ class Alert(Base):
     district = relationship("District", back_populates="alerts")
 
 
+class Subscriber(Base):
+    """SMS / WhatsApp alert subscriber. Phone numbers are stored in E.164 format."""
+    __tablename__ = "subscribers"
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    phone_number = Column(String(20), unique=True, nullable=False, index=True)
+    district = Column(String(100), nullable=False, default="All Districts")
+    name = Column(String(100), nullable=False, default="Citizen")
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    subscribed_at = Column(DateTime(timezone=True), default=utc_now)
+
+
 class Report(Base):
     __tablename__ = "reports"
 

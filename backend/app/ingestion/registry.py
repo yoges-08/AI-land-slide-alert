@@ -8,7 +8,7 @@ APIs are verified with active credentials.
 import logging
 from typing import Dict, List, Optional, Type
 
-from backend.app.core.config import PENDING_VERIFICATION, SOURCE_CADENCE
+from backend.app.core.config import PENDING_VERIFICATION, SOURCE_CADENCE, SOURCE_ID_ALIASES
 from backend.app.ingestion.base import BaseSource
 
 logger = logging.getLogger(__name__)
@@ -38,14 +38,14 @@ class SourceRegistry:
         """Check if source is verified for automated scheduling.
         Unverified sources in PENDING_VERIFICATION will return False.
         """
-        key = self._normalize_key(source_id)
-        # Check against PENDING_VERIFICATION config
+        raw_key = self._normalize_key(source_id)
+        canonical_key = SOURCE_ID_ALIASES.get(raw_key, raw_key)
         for pending_key in PENDING_VERIFICATION:
-            if self._normalize_key(pending_key) == key:
+            norm_pending = self._normalize_key(pending_key)
+            if norm_pending in (raw_key, canonical_key):
                 return False
-        # Also check SOURCE_CADENCE definition if present
-        if key in SOURCE_CADENCE:
-            return SOURCE_CADENCE[key].get("verified", True)
+        if canonical_key in SOURCE_CADENCE:
+            return SOURCE_CADENCE[canonical_key].get("verified", True)
         return True
 
     def list_sources(self) -> List[BaseSource]:
@@ -79,6 +79,9 @@ def init_default_sources() -> None:
             MosdacInsat3dSource, NasaGpmSource, OpenMeteoSource
         )
         from backend.app.ingestion.sources.seismic import UsgsEarthquakeSource
+        from backend.app.ingestion.sources.satellite import (
+            CopernicusSentinel1Source, CopernicusSentinel2Source, NasaFirmsSource
+        )
 
         if not source_registry.get("MOSDAC_INSAT3D_QPE"):
             source_registry.register(MosdacInsat3dSource())
@@ -88,6 +91,12 @@ def init_default_sources() -> None:
             source_registry.register(OpenMeteoSource())
         if not source_registry.get("USGS_FDSN"):
             source_registry.register(UsgsEarthquakeSource())
+        if not source_registry.get("COPERNICUS_S1_SAR"):
+            source_registry.register(CopernicusSentinel1Source())
+        if not source_registry.get("COPERNICUS_S2_OPTICAL"):
+            source_registry.register(CopernicusSentinel2Source())
+        if not source_registry.get("NASA_FIRMS"):
+            source_registry.register(NasaFirmsSource())
     except Exception as exc:
         logger.debug("Source auto-registration deferred: %s", exc)
 

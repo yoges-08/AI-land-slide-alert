@@ -13,36 +13,41 @@ M0 changes:
   - Every hazard-bearing response carries the advisory notice naming IMD,
     NDMA and NCS.
 """
+import asyncio
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import ADVISORY_NOTICE, settings
 from backend.app.core.database import get_db
 from backend.app.core.freshness import no_data, utcnow
 from backend.app.core.mode import DEMO_LABEL, is_demo
+from backend.app.core.rate_limit import rate_limit
+from backend.app.core.security import is_admin_key, require_admin
 from backend.app.ingestion.rate_limiter import get_rate_limiter
 from backend.app.ingestion.registry import source_registry
 from backend.app.ingestion.scheduler import ingestion_scheduler
-from backend.app.models.db_models import DataSource, SourceHealth
+from backend.app.models.db_models import DataSource, HazardEvent, SourceHealth, WeatherObservation
 from backend.app.models.schema import (
     LocationResponse, PredictRequest, PredictResponse,
     SimulationRequest, SimulationResponse,
     SimulateWhatIfRequest, SimulateWhatIfResponse,
-    NotificationSubscribeRequest, NotificationTestRequest,
+    NotificationSubscribeRequest, NotificationTestRequest, NotificationUnsubscribeRequest,
     SatelliteInfoResponse, StateDistrictHierarchyItem,
 )
 from backend.app.services.alert_service import (
-    WRITE_DISABLED_REASON, evaluate_threshold_breach, get_recent_alerts,
+    WRITE_DISABLED_REASON, create_alert, evaluate_threshold_breach, get_recent_alerts,
 )
 from backend.app.services.ml_service import get_model_info, predict_risk, simulate_scenario, simulate_interactive
 from backend.app.services.notification_service import (
     get_notification_log, get_subscribers, subscribe_phone, unsubscribe_phone,
-    send_sms_alert, send_test_alert
+    send_sms_alert, send_test_alert, is_demo_delivery
 )
+from backend.app.services.report_service import generate_hazard_pdf, persist_report_record
 from backend.app.services.satellite_service import get_available_layers, get_satellite_observation
 from backend.app.services.weather_service import fetch_live_weather
 
@@ -232,7 +237,8 @@ async def get_state_district_hierarchy():
         })
         entry["districts"].add(dist)
         entry["total_locations"] += 1
-        # No location has active hazard monitoring until ingestion lands (M3/M4).
+        if loc.get("coverage_tier") == "FULL_HAZARD_MONITORING" or loc.get("has_prediction"):
+            entry["hazard_monitoring_active"] = True
     return [
         StateDistrictHierarchyItem(
             state=st, districts=sorted(d["districts"]),
@@ -339,6 +345,10 @@ async def predict_custom_landslide(payload: PredictRequest):
         risk_category=result["risk_category"],
         flood_index=result["flood_index"],
         flood_risk_category=result["flood_risk_category"],
+        key_risk_factors=result.get("key_risk_factors"),
+        factor_of_safety=result.get("factor_of_safety"),
+        model_uncertainty=result.get("model_uncertainty"),
+        calibration=result.get("calibration", "UNCALIBRATED"),
         top_factors=result["top_factors"],
         shap_values=result["shap_values"],
         disclaimer=settings.PROTOTYPE_DISCLAIMER,
@@ -429,23 +439,119 @@ async def list_alerts(limit: int = 10):
     return get_recent_alerts(safe_limit)
 
 
-@router.post("/alerts", status_code=503)
+def _is_alert_write_authorized(x_api_key: Optional[str], authorization: Optional[str]) -> bool:
+    if x_api_key and settings.ALERT_ADMIN_KEY and x_api_key == settings.ALERT_ADMIN_KEY:
+        return True
+    if authorization and authorization.lower().startswith("bearer ") and settings.JWT_SECRET_KEY:
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            import jwt
+            jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"])
+            return True
+        except Exception:
+            return False
+    return False
+
+
+@router.post("/alerts", status_code=201)
 async def create_new_alert(
     location_id: int = Body(...), location_name: str = Body(...),
     state: str = Body(...), hazard_type: str = Body("Landslide"),
     severity: str = Body("High"), title: str = Body(...), message: str = Body(...),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    """Closed in M0. The baseline accepted unauthenticated writes (defect 7)."""
-    raise HTTPException(status_code=503, detail=WRITE_DISABLED_REASON)
+    """Protected alert creation: refuses unauthenticated writes with 503."""
+    if not _is_alert_write_authorized(x_api_key, authorization):
+        raise HTTPException(status_code=503, detail=WRITE_DISABLED_REASON)
+    return create_alert(
+        location_id=location_id,
+        location_name=location_name,
+        state=state,
+        hazard_type=hazard_type,
+        severity=severity,
+        title=title,
+        message=message,
+    )
+
+
+@router.get("/events/stream")
+async def stream_hazard_events(request: Request):
+    """Server-Sent Events stream pushing active alerts and heartbeat status."""
+    async def event_generator():
+        for _ in range(120):
+            if await request.is_disconnected():
+                break
+            alerts = get_recent_alerts(limit=10)
+            payload = json.dumps({
+                "timestamp": utcnow().isoformat(),
+                "active_alerts": len(alerts),
+                "alerts": alerts,
+                "advisory": ADVISORY_NOTICE,
+            })
+            yield f"event: alert_update\ndata: {payload}\n\n"
+            await asyncio.sleep(15)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @router.get("/history/{loc_id}")
-async def get_history(loc_id: int):
+async def get_history(loc_id: int, db: Session = Depends(get_db)):
     loc = _find(loc_id)
     weather = await fetch_live_weather(loc["latitude"], loc["longitude"])
+
+    # Fetch stored weather history and nearby seismic events from DB
+    from backend.app.services.weather_reconciliation import WeatherReconciliationService
+    asi_val = WeatherReconciliationService.compute_district_asi(loc_id, db)
+
+    obs_rows = (
+        db.query(WeatherObservation)
+        .filter(WeatherObservation.district_id == loc_id, WeatherObservation.is_forecast == False)
+        .order_by(WeatherObservation.observation_time.desc())
+        .limit(14)
+        .all()
+    )
+    db_history = [
+        {
+            "observation_time": r.observation_time.isoformat() if r.observation_time else None,
+            "source_id": r.source_id,
+            "rainfall_1h_mm": r.rainfall_1h_mm,
+            "rainfall_24h_mm": r.rainfall_24h_mm,
+            "temperature_c": r.temperature_c,
+            "quality_flag": r.quality_flag,
+        }
+        for r in obs_rows
+    ]
+
+    lat, lon = float(loc["latitude"]), float(loc["longitude"])
+    eq_rows = (
+        db.query(HazardEvent)
+        .filter(
+            HazardEvent.latitude.between(lat - 3.0, lat + 3.0),
+            HazardEvent.longitude.between(lon - 3.0, lon + 3.0),
+        )
+        .order_by(HazardEvent.event_time.desc())
+        .limit(10)
+        .all()
+    )
+    nearby_hazards = [
+        {
+            "id": e.id,
+            "hazard_type": e.hazard_type,
+            "magnitude": e.magnitude,
+            "depth_km": e.depth_km,
+            "event_time": e.event_time.isoformat() if e.event_time else None,
+            "source": e.source,
+        }
+        for e in eq_rows
+    ]
+
     return _envelope({
         "location_id": loc_id, "name": loc["name"],
         "rainfall_trend_7d": weather.get("rainfall_trend_7d", []),
+        "db_observations": db_history,
+        "antecedent_saturation_index": asi_val,
+        "nearby_hazard_events": nearby_hazards,
         "data_status": weather.get("data_status"),
         "disclaimer": settings.PROTOTYPE_DISCLAIMER,
     })
@@ -536,7 +642,7 @@ async def run_interactive_simulation(payload: SimulateWhatIfRequest):
 
 # --- SMS & WhatsApp Multi-Hazard Notification Endpoints ---
 
-@router.post("/notifications/subscribe")
+@router.post("/notifications/subscribe", dependencies=[Depends(rate_limit("subscribe", 5, 3600))])
 async def subscribe_notifications(payload: NotificationSubscribeRequest):
     """Register phone number for real-time hazard alerts."""
     res = subscribe_phone(
@@ -551,10 +657,20 @@ async def subscribe_notifications(payload: NotificationSubscribeRequest):
     }
 
 
+@router.post("/notifications/unsubscribe", dependencies=[Depends(rate_limit("unsubscribe", 10, 3600))])
+async def unsubscribe_notifications(payload: NotificationUnsubscribeRequest):
+    """Stop alerts for a phone number."""
+    found = unsubscribe_phone(payload.phone_number)
+    return {
+        "success": found,
+        "message": "Unsubscribed." if found else "This number was not subscribed.",
+    }
+
+
 @router.get("/notifications/log")
 async def get_recent_notifications(limit: int = 50):
     """Retrieve history of dispatched emergency SMS & WhatsApp notifications."""
-    logs = get_notification_log(limit=limit)
+    logs = get_notification_log(limit=max(1, min(limit, 50)), masked=True)
     return {
         "notifications": logs,
         "total_dispatched": len(logs),
@@ -563,9 +679,18 @@ async def get_recent_notifications(limit: int = 50):
     }
 
 
-@router.post("/notifications/test")
-async def trigger_test_notification(payload: NotificationTestRequest):
-    """Send or simulate an immediate test alert to verify gateway delivery."""
+@router.post("/notifications/test", dependencies=[Depends(rate_limit("notify_test", 10, 3600))])
+async def trigger_test_notification(
+    payload: NotificationTestRequest,
+    x_api_key: Optional[str] = Header(default=None),
+):
+    """Send or simulate an immediate test alert to verify gateway delivery.
+
+    In demo mode the alert is only simulated, so anyone may try it. When real SMS
+    delivery is enabled this sends a paid message, so a valid X-API-Key is required.
+    """
+    if not is_demo_delivery() and not is_admin_key(x_api_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
     result = send_test_alert(
         phone_number=payload.phone_number,
         district=payload.district or "Wayanad"
@@ -577,7 +702,7 @@ async def trigger_test_notification(payload: NotificationTestRequest):
     }
 
 
-@router.get("/notifications/subscribers")
+@router.get("/notifications/subscribers", dependencies=[Depends(require_admin)])
 async def list_subscribers():
     """Retrieve active hazard broadcast subscribers."""
     subs = get_subscribers()
@@ -597,20 +722,20 @@ async def get_evacuation_plan(district_id: str):
     """
     from backend.app.services.evacuation_service import plan_evacuation_route
     locs = get_all_cached_locations()
-    
+
     # Try match by ID (if integer) or by district/name
     target_loc = None
     if district_id.isdigit():
         target_loc = next((l for l in locs if l.get("id") == int(district_id)), None)
-    
+
     if not target_loc:
         target_loc = next(
             (l for l in locs if l.get("name", "").lower() == district_id.lower() or l.get("district", "").lower() == district_id.lower()),
             None
         )
-    
+
     if not target_loc:
-        target_loc = locs[0] if locs else {"name": "Wayanad", "district": "Wayanad", "state": "Kerala", "latitude": 11.685, "longitude": 76.132, "slope": 35, "elevation": 1100}
+        raise HTTPException(status_code=404, detail=f"Unknown location '{district_id}'. No evacuation plan was generated.")
 
     plan = plan_evacuation_route(target_loc)
     return {
@@ -623,7 +748,7 @@ async def get_evacuation_plan(district_id: str):
 
 
 
-@router.get("/debug/memory")
+@router.get("/debug/memory", dependencies=[Depends(require_admin)])
 async def get_memory_diagnostics():
     """Report memory diagnostics, cache sizes, and process RAM metrics."""
     try:
@@ -664,15 +789,14 @@ async def get_ml_model_info():
     return get_model_info()
 
 
-@router.get("/export/report/{loc_id}")
-async def export_risk_report(loc_id: int):
+async def _build_report_payload(loc_id: int) -> dict:
     loc = _find(loc_id)
     weather = await fetch_live_weather(loc["latitude"], loc["longitude"])
     satellite = await get_satellite_observation(loc)
     features = _features_from(loc, weather, satellite)
     hazard = predict_risk(features) if features else _unavailable_prediction(weather, satellite)
 
-    return _envelope({
+    report = _envelope({
         "title": f"LANDSAFE-NER Hazard Assessment — {loc['name']}, "
                  f"{loc.get('district', '')}, {loc['state']}",
         "generated_at": utcnow().isoformat(),
@@ -694,11 +818,32 @@ async def export_risk_report(loc_id: int):
             "hazard_index": hazard.get("hazard_index"),
             "risk_category": hazard.get("risk_category"),
             "flood_index": hazard.get("flood_index"),
+            "factor_of_safety": hazard.get("factor_of_safety"),
+            "model_uncertainty": hazard.get("model_uncertainty"),
             "calibration": hazard.get("calibration", "UNCALIBRATED"),
             "note": hazard.get("index_note") or hazard.get("reason"),
             "attribution": hazard.get("top_factors", {}),
         },
     })
+    persist_report_record(loc_id, report)
+    return report
+
+
+@router.get("/export/report/{loc_id}")
+async def export_risk_report(loc_id: int):
+    return await _build_report_payload(loc_id)
+
+
+@router.get("/export/report/{loc_id}/pdf")
+async def export_risk_report_pdf(loc_id: int):
+    report = await _build_report_payload(loc_id)
+    pdf_bytes = generate_hazard_pdf(report)
+    safe_name = report["location_metadata"]["name"].replace(" ", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="LANDSAFE_Report_{safe_name}.pdf"'},
+    )
 
 
 @router.get("/sources")
@@ -765,7 +910,7 @@ async def get_source_health(source_id: str, db: Session = Depends(get_db)):
     })
 
 
-@router.post("/sources/{source_id}/trigger")
+@router.post("/sources/{source_id}/trigger", dependencies=[Depends(require_admin)])
 async def trigger_source_ingestion(source_id: str):
     """Trigger manual on-demand ingestion cycle for a source."""
     try:

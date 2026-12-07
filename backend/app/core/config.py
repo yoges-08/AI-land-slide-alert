@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./landsafe.db")
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,https://ai-land-slide-alert.vercel.app"
+    # Optional regex for extra allowed origins (e.g. Vercel preview URLs). Empty = disabled.
+    CORS_ORIGIN_REGEX: str = ""
+
+    # Admin API key protecting operator-only endpoints. Empty = those endpoints are disabled.
+    ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "")
+
+    # Public URL used by the keep-alive self-ping. Render sets RENDER_EXTERNAL_URL automatically.
+    SELF_PING_URL: str = os.getenv("RENDER_EXTERNAL_URL", "")
 
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1"
     OPEN_METEO_TIMEOUT_S: float = 15.0
@@ -69,8 +77,14 @@ class Settings(BaseSettings):
     NOTIFICATION_DEMO_MODE: bool = os.getenv("NOTIFICATION_DEMO_MODE", "true").lower() in ("true", "1", "yes")
 
     # ISRO NRSC Bhoonidhi Satellite API Configuration
+    BHOONIDHI_API_KEY: str = os.getenv("BHOONIDHI_API_KEY", "")
     BHOONIDHI_USER_ID: str = os.getenv("BHOONIDHI_USER_ID", "")
     BHOONIDHI_PASSWORD: str = os.getenv("BHOONIDHI_PASSWORD", "")
+
+    # Auth & Runtime Flags
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "")
+    ALERT_ADMIN_KEY: str = os.getenv("ALERT_ADMIN_KEY", "")
+    ENABLE_KEEP_ALIVE: bool = os.getenv("ENABLE_KEEP_ALIVE", "false").lower() in ("true", "1", "yes")
 
     PROTOTYPE_DISCLAIMER: str = ADVISORY_NOTICE
 
@@ -136,6 +150,34 @@ SOURCE_CADENCE = {
         "cadence_s": 5 * 86400, "liveness": "LATEST_AVAILABLE", "pass_based": True,
         "licence": "Copernicus free and open", "verified": True,
     },
+    "copernicus_dem_glo30": {
+        "cadence_s": 365 * 86400, "liveness": "LATEST_AVAILABLE", "pass_based": True,
+        "licence": "Copernicus free and open", "verified": False,
+    },
+    "nasa_coolr": {
+        "cadence_s": 30 * 86400, "liveness": "LATEST_AVAILABLE", "pass_based": True,
+        "licence": "NASA open data", "verified": False,
+    },
+}
+
+# Maps DB / BaseSource uppercase source IDs to canonical SOURCE_CADENCE keys.
+SOURCE_ID_ALIASES = {
+    "open_meteo": "open_meteo",
+    "mosdac_insat3d_qpe": "insat_3d_qpe",
+    "insat_3d_qpe": "insat_3d_qpe",
+    "nasa_gpm_imerg": "gpm_imerg",
+    "gpm_imerg": "gpm_imerg",
+    "nasa_firms": "firms",
+    "firms": "firms",
+    "usgs_fdsn": "usgs_fdsn",
+    "copernicus_s1_sar": "sentinel1",
+    "sentinel1": "sentinel1",
+    "copernicus_s2_optical": "sentinel2",
+    "sentinel2": "sentinel2",
+    "nisar_ssar": "nisar_ssar",
+    "resourcesat_liss": "resourcesat_liss",
+    "copernicus_dem_glo30": "copernicus_dem_glo30",
+    "nasa_coolr": "nasa_coolr",
 }
 
 # Sources that exist in config but must not be scheduled or queried until their

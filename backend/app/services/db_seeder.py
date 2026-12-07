@@ -119,22 +119,28 @@ def seed_database(db: Session = None):
         own_session = True
 
     try:
-        # 1. Seed Data Sources & Health
+        # 1. Clean up any stray test dummy sources if present, then seed Data Sources & Health
+        for dummy_id in ("DUMMY_WORKING", "DUMMY_EXHAUSTED", "DUMMY_FAILING"):
+            db.query(SourceHealth).filter(SourceHealth.source_id == dummy_id).delete()
+            db.query(DataSource).filter(DataSource.id == dummy_id).delete()
+
         for src_data in DATA_SOURCES_INITIAL:
             existing = db.query(DataSource).filter(DataSource.id == src_data["id"]).first()
             if not existing:
                 src = DataSource(**src_data)
                 db.add(src)
                 db.flush()
-                # Create initial health record
+                # Create initial health record reflecting honest credential state
                 is_open_meteo = (src.id == "OPEN_METEO")
                 has_creds = is_open_meteo
                 if src.id == "MOSDAC_INSAT3D_QPE":
-                    has_creds = bool(os.getenv("MOSDAC_AUTH_TOKEN", "")) or bool(os.getenv("MOSDAC_USERNAME", ""))
+                    has_creds = bool(os.getenv("MOSDAC_AUTH_TOKEN", ""))
                 elif src.id == "NASA_GPM_IMERG":
-                    has_creds = bool(os.getenv("EARTHDATA_TOKEN", ""))
+                    has_creds = bool(os.getenv("EARTHDATA_TOKEN", "")) or (
+                        bool(os.getenv("EARTHDATA_USERNAME", "")) and bool(os.getenv("EARTHDATA_PASSWORD", ""))
+                    )
                 elif src.id in ("COPERNICUS_S1_SAR", "COPERNICUS_S2_OPTICAL", "COPERNICUS_DEM_GLO30"):
-                    has_creds = bool(os.getenv("CDSE_CLIENT_ID", ""))
+                    has_creds = bool(os.getenv("CDSE_CLIENT_ID", "")) and bool(os.getenv("CDSE_CLIENT_SECRET", ""))
                 elif src.id == "NASA_FIRMS":
                     has_creds = bool(os.getenv("NASA_FIRMS_MAP_KEY", ""))
                 elif src.id == "USGS_FDSN":

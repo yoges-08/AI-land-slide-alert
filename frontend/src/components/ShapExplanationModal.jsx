@@ -1,19 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { X, FileText, CheckCircle, BarChart3, Download, Layers, ShieldAlert, Info } from 'lucide-react';
-import { fetchModelInfo, exportReport } from '../services/api';
+import { fetchModelInfo, exportReport, exportReportPdfUrl } from '../services/api';
 import DataSourceTag from './DataSourceTag';
 
 export default function ShapExplanationModal({ location, detailData, isOpen, onClose }) {
-  if (!isOpen || !location) return null;
-
   const [modelInfo, setModelInfo] = useState(null);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
+    if (!isOpen) return;
     fetchModelInfo().then((res) => {
       if (res) setModelInfo(res);
     });
-  }, []);
+  }, [isOpen]);
+
+  if (!isOpen || !location) return null;
 
   const handleDownloadReport = async () => {
     setDownloading(true);
@@ -197,15 +198,26 @@ export default function ShapExplanationModal({ location, detailData, isOpen, onC
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
-          <button
-            onClick={handleDownloadReport}
-            disabled={downloading}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{downloading ? 'Exporting...' : 'Export Hazard Assessment Report (JSON/PDF)'}</span>
-          </button>
+        <div className="p-4 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleDownloadReport}
+              disabled={downloading}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{downloading ? 'Exporting...' : 'Export JSON Report'}</span>
+            </button>
+            <a
+              href={exportReportPdfUrl(location.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-xs"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Download PDF Brief</span>
+            </a>
+          </div>
           <button
             onClick={onClose}
             className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold transition-colors"

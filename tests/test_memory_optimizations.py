@@ -93,7 +93,7 @@ def test_lazy_shap_explainer():
 
 def test_debug_memory_endpoint(client):
     """Verify GET /api/debug/memory returns process RAM and cache diagnostics."""
-    response = client.get("/api/debug/memory")
+    response = client.get("/api/debug/memory", headers={"X-API-Key": "test-admin-key"})
     assert response.status_code == 200
     data = response.json()
 

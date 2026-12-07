@@ -309,7 +309,7 @@ def test_api_source_trigger_endpoint(client):
     dummy = DummyWorkingSource()
     source_registry.register(dummy)
 
-    res = client.post("/api/sources/dummy_working/trigger")
+    res = client.post("/api/sources/dummy_working/trigger", headers={"X-API-Key": "test-admin-key"})
     assert res.status_code == 200
     data = res.json()
     assert data["source_id"] == "DUMMY_WORKING"

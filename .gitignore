@@ -54,3 +54,14 @@ landsafe.db
 .idea/
 .DS_Store
 Thumbs.db
+
+
+# Test & tool caches
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# More env variants
+.env.*
+!.env.example

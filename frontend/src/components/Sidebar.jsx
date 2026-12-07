@@ -5,6 +5,7 @@ import {
   LineChart,
   CloudSun,
   Bell,
+  Smartphone,
   History,
   FileText,
   Settings,
@@ -12,15 +13,15 @@ import {
   Sparkles
 } from 'lucide-react';
 
-export default function Sidebar({ activeTab, setActiveTab, unreadAlertCount = 3, onOpenAssistant }) {
+export default function Sidebar({ activeTab, setActiveTab, unreadAlertCount = 0, onOpenAssistant }) {
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'live-map', label: 'Live Map', icon: MapIcon },
     { id: 'risk-analysis', label: 'Risk Analysis', icon: LineChart },
     { id: 'weather', label: 'Weather & Forecast', icon: CloudSun },
     { id: 'ai-assistant', label: 'AI Assistant', icon: Sparkles, badgeText: 'Beta', isAction: true },
-    { id: 'notifications', label: 'SMS / Alerts Dispatch', icon: Bell, badge: unreadAlertCount },
-    { id: 'alerts', label: 'Alert Center', icon: Bell },
+    { id: 'notifications', label: 'SMS / Alerts Dispatch', icon: Smartphone },
+    { id: 'alerts', label: 'Alert Center', icon: Bell, badge: unreadAlertCount },
     { id: 'history', label: 'Historical Data', icon: History },
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'settings', label: 'Settings', icon: Settings },

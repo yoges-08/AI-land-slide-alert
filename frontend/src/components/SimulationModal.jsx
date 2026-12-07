@@ -79,15 +79,13 @@ const PRESETS = [
 ];
 
 export default function SimulationModal({ location, isOpen, onClose }) {
-  if (!isOpen || !location) return null;
-
-  // 6 Core Simulation Sliders
+  // All hooks must run unconditionally on every render (Rules of Hooks)
   const [rainfall, setRainfall] = useState(80);
   const [soilMoisture, setSoilMoisture] = useState(55);
-  const [slope, setSlope] = useState(Number(location.slope) || 30);
+  const [slope, setSlope] = useState(Number(location?.slope) || 30);
   const [earthquake, setEarthquake] = useState(0.0);
   const [vegetation, setVegetation] = useState(
-    location.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50
+    location?.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50
   );
   const [duration, setDuration] = useState(24);
   const [selectedPreset, setSelectedPreset] = useState('');
@@ -96,6 +94,15 @@ export default function SimulationModal({ location, isOpen, onClose }) {
   const [simResult, setSimResult] = useState(null);
   const [savedScenarios, setSavedScenarios] = useState([]);
   const debounceTimerRef = useRef(null);
+
+  // Sync location-dependent defaults whenever selected location changes or modal opens
+  useEffect(() => {
+    if (!location || selectedPreset) return;
+    setSlope(Number(location.slope) || 30);
+    setVegetation(
+      location.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50
+    );
+  }, [location?.id, isOpen]);
 
   // Apply preset handler
   const handleApplyPreset = (presetName) => {
@@ -113,6 +120,7 @@ export default function SimulationModal({ location, isOpen, onClose }) {
 
   // Debounced API call to /api/simulate
   useEffect(() => {
+    if (!isOpen || !location) return;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
@@ -137,7 +145,9 @@ export default function SimulationModal({ location, isOpen, onClose }) {
     }, 250);
 
     return () => clearTimeout(debounceTimerRef.current);
-  }, [rainfall, soilMoisture, slope, earthquake, vegetation, duration, location.id]);
+  }, [isOpen, rainfall, soilMoisture, slope, earthquake, vegetation, duration, location?.id]);
+
+  if (!isOpen || !location) return null;
 
   const riskProb = simResult ? Math.round(simResult.probability * 100) : 50;
   const riskLevel = simResult ? simResult.risk_level : 'Moderate';

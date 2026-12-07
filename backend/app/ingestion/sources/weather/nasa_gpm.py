@@ -98,6 +98,10 @@ class NasaGpmSource(BaseSource):
         if not isinstance(raw_data, dict):
             raise SourceValidationError("[NASA_GPM_IMERG] Root payload must be a JSON dictionary")
 
+        # Handle live NASA Earthdata CMR granule search response cleanly
+        if "feed" in raw_data and isinstance(raw_data["feed"], dict):
+            return True
+
         if "granules" not in raw_data and "measurements" not in raw_data and "records" not in raw_data:
             raise SourceValidationError("[NASA_GPM_IMERG] Payload missing precipitation data items")
 
@@ -110,6 +114,13 @@ class NasaGpmSource(BaseSource):
     def normalize(self, raw_data: Any) -> List[Dict[str, Any]]:
         """Transform raw NASA GPM observations into standardized internal format."""
         self.validate(raw_data)
+
+        # CMR search only returns granule metadata (HDF5 links); log availability without fabricating mm values
+        if "feed" in raw_data and isinstance(raw_data["feed"], dict):
+            entries = raw_data["feed"].get("entry", []) or []
+            logger.info("[NASA_GPM_IMERG] CMR granule metadata check returned %d entries.", len(entries))
+            return []
+
         obs_time_str = raw_data.get("observation_time") or raw_data.get("timestamp")
         try:
             obs_time = datetime.fromisoformat(obs_time_str.replace("Z", "+00:00"))

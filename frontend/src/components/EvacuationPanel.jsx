@@ -113,7 +113,23 @@ export default function EvacuationPanel({
         )}
       </div>
 
+      {/* Loading / Error State */}
+      {loading && (
+        <div className="py-8 flex flex-col items-center justify-center text-center text-xs text-slate-500">
+          <div className="w-6 h-6 border-2 border-red-500 border-t-transparent rounded-full animate-spin mb-2" />
+          <span>Computing safest ridge & valley evacuation corridors...</span>
+        </div>
+      )}
+
+      {!loading && !planData && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          Unable to load evacuation route for this district. Verify backend connectivity or call NDRF 1078 / ERSS 112.
+        </div>
+      )}
+
       {/* Evacuation Warning Banner */}
+      {!loading && planData && (
+        <>
       <div className="bg-red-500 text-white rounded-xl p-3.5 flex items-center justify-between shadow-xs">
         <div className="flex items-center space-x-2.5">
           <AlertTriangle className="w-5 h-5 text-white animate-bounce flex-shrink-0" />
@@ -222,6 +238,18 @@ export default function EvacuationPanel({
         </button>
       </div>
 
+      {/* Safety Instructions & Avoid Zones */}
+      {planData.evacuation_instructions && planData.evacuation_instructions.length > 0 && (
+        <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 space-y-1.5 text-[11px] text-slate-700">
+          <span className="font-bold text-slate-800 block text-[10px] uppercase tracking-wider">
+            Corridor Guidance
+          </span>
+          {planData.evacuation_instructions.map((step, idx) => (
+            <p key={idx} className="leading-snug">{step}</p>
+          ))}
+        </div>
+      )}
+
       {/* Emergency Contact Bar */}
       <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-[11px] text-amber-900 flex items-center justify-between">
         <div className="flex items-center space-x-2">
@@ -232,6 +260,8 @@ export default function EvacuationPanel({
         </div>
         <span className="text-[10px] text-amber-700 font-bold">24/7 Response</span>
       </div>
+        </>
+      )}
     </div>
   );
 }

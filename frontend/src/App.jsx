@@ -25,7 +25,15 @@ import {
   fetchLocationDetail,
   fetchAlerts,
   fetchWeather,
-  fetchDirectOpenMeteo
+  fetchDirectOpenMeteo,
+  exportReport,
+  exportReportPdfUrl,
+  fetchHistory,
+  fetchSources,
+  triggerSourceIngestion,
+  fetchMemoryDiagnostics,
+  fetchModelInfo,
+  clearApiCache
 } from './services/api';
 
 import {
@@ -39,7 +47,13 @@ import {
   AlertTriangle,
   Globe2,
   ChevronRight,
-  Sparkles
+  Sparkles,
+  FileText,
+  Database,
+  Activity,
+  Server,
+  ShieldCheck,
+  Play
 } from 'lucide-react';
 
 export default function App() {
@@ -66,6 +80,15 @@ export default function App() {
   const [evacuationRoute, setEvacuationRoute] = useState(null);
   const [safeShelters, setSafeShelters] = useState([]);
 
+  // Historical Data & Settings state
+  const [historyData, setHistoryData] = useState(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [sourcesData, setSourcesData] = useState(null);
+  const [memoryData, setMemoryData] = useState(null);
+  const [modelMeta, setModelMeta] = useState(null);
+  const [triggeringSource, setTriggeringSource] = useState(null);
+  const [sourceMsg, setSourceMsg] = useState(null);
+
   // Global Keyboard Shortcuts (Ctrl/Cmd+K to toggle AI, Escape to close)
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
@@ -84,13 +107,16 @@ export default function App() {
   const activeReqRef = useRef(0);
 
   // Initial Load and Reconnect
-  const loadAllData = async () => {
+  const loadAllData = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      clearApiCache();
+    }
     setLoading(true);
     try {
       const [locs, hier, alertList] = await Promise.all([
-        fetchLocations(),
-        fetchHierarchy(),
-        fetchAlerts(8)
+        fetchLocations('', '', '', forceRefresh),
+        fetchHierarchy(forceRefresh),
+        fetchAlerts(8, forceRefresh)
       ]);
 
       if (!locs || locs.length === 0) {
@@ -144,7 +170,7 @@ export default function App() {
       const defaultLoc = enrichedLocs.find((l) => l.name === 'Gangtok' || l.district === 'East Sikkim') || enrichedLocs[0];
       if (defaultLoc) {
         setSelectedLocation(defaultLoc);
-        loadDetailForLocation(defaultLoc.id, defaultLoc);
+        loadDetailForLocation(defaultLoc.id, defaultLoc, forceRefresh);
       }
     } catch (err) {
       console.error('Initial data load error:', err);
@@ -158,14 +184,43 @@ export default function App() {
     loadAllData();
   }, []);
 
-  const loadDetailForLocation = async (locId, locObj = null) => {
+  // Load Historical Data tab when active or location changes
+  useEffect(() => {
+    if (activeTab === 'history' && selectedLocation?.id) {
+      setHistoryLoading(true);
+      fetchHistory(selectedLocation.id).then((res) => {
+        setHistoryData(res);
+        setHistoryLoading(false);
+      });
+    }
+  }, [activeTab, selectedLocation?.id]);
+
+  // Load Settings / System Diagnostics tab when active
+  const loadSystemSettings = async (forceRefresh = false) => {
+    const [srcs, mem, mod] = await Promise.all([
+      fetchSources(forceRefresh),
+      fetchMemoryDiagnostics(),
+      fetchModelInfo(forceRefresh)
+    ]);
+    setSourcesData(srcs);
+    setMemoryData(mem);
+    setModelMeta(mod);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'settings') {
+      loadSystemSettings();
+    }
+  }, [activeTab]);
+
+  const loadDetailForLocation = async (locId, locObj = null, forceRefresh = false) => {
     const reqId = ++activeReqRef.current;
     const targetLoc = locObj || (locations || []).find((l) => l && l.id === locId);
     if (!targetLoc) return;
 
     // Fast-path: Instantly fetch direct weather (<250ms) to update forecast and rainfall charts
     if (targetLoc.latitude && targetLoc.longitude) {
-      fetchDirectOpenMeteo(targetLoc.latitude, targetLoc.longitude).then((directW) => {
+      fetchDirectOpenMeteo(targetLoc.latitude, targetLoc.longitude, forceRefresh).then((directW) => {
         if (activeReqRef.current === reqId && directW) {
           setLiveWeather(directW);
         }
@@ -176,7 +231,7 @@ export default function App() {
 
     // Heavy background fetch: full multi-satellite indices (Sentinel-2, Sentinel-1, NASA FIRMS) & ML prediction
     try {
-      const detail = await fetchLocationDetail(locId, targetLoc);
+      const detail = await fetchLocationDetail(locId, targetLoc, forceRefresh);
       if (activeReqRef.current !== reqId || !detail) return;
 
       setLocationDetail(detail);
@@ -196,6 +251,9 @@ export default function App() {
             fire_detected: detail.satellite?.fire_detected ?? prev?.fire_detected,
             hazard_index: detail.prediction?.hazard_index ?? prev?.hazard_index,
             risk_category: detail.prediction?.risk_category ?? prev?.risk_category,
+            key_risk_factors: detail.prediction?.key_risk_factors ?? prev?.key_risk_factors,
+            factor_of_safety: detail.prediction?.factor_of_safety ?? prev?.factor_of_safety,
+            model_uncertainty: detail.prediction?.model_uncertainty ?? prev?.model_uncertainty,
             risk_source: detail.prediction?.status === 'DEGRADED' ? 'DEGRADED_SATELLITE' : (detail.prediction?.hazard_index != null ? 'LIVE_MODEL' : prev?.risk_source),
             risk_note: detail.prediction?.reason || (detail.prediction?.hazard_index != null ? 'Model prediction' : prev?.risk_note),
           };
@@ -281,7 +339,7 @@ export default function App() {
                 </div>
               </div>
               <button
-                onClick={() => loadAllData()}
+                onClick={() => loadAllData(true)}
                 className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition-all shadow-sm flex-shrink-0"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -354,9 +412,10 @@ export default function App() {
                   className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
                   <option value="">All Hazard Tiers</option>
-                  <option value="High">High Hazard (≥70%)</option>
-                  <option value="Moderate">Moderate Hazard (30-70%)</option>
-                  <option value="Low">Low Hazard / Plain</option>
+                  <option value="Critical">Critical Hazard (≥80%)</option>
+                  <option value="High">High Hazard (60-79%)</option>
+                  <option value="Moderate">Moderate Hazard (35-59%)</option>
+                  <option value="Low">Low Hazard / Plain (&lt;35%)</option>
                 </select>
               </div>
 
@@ -682,7 +741,7 @@ export default function App() {
                     Active Early Warnings & Threshold Monitoring
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Automated breach notifications triggered when risk probability or 24h precipitation exceeds thresholds.
+                    Automated breach notifications triggered when risk index or 24h precipitation exceeds thresholds.
                   </p>
                 </div>
                 <span className="text-xs font-bold text-red-600 bg-red-50 border border-red-200 px-3 py-1 rounded-full">
@@ -690,59 +749,177 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="space-y-3">
-                {alerts.map((alert) => (
-                  <div
-                    key={alert.id}
-                    className="bg-white p-4 rounded-xl border border-slate-200/90 shadow-sm flex items-start justify-between gap-4"
-                  >
-                    <div className="flex items-start space-x-3.5">
+              {alerts.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl border border-slate-200/90 shadow-sm text-center space-y-2">
+                  <ShieldCheck className="w-8 h-8 text-emerald-500 mx-auto" />
+                  <h3 className="text-sm font-bold text-slate-800">No Active Threshold Alerts</h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Under zero-fabrication rules, alerts are only emitted when real observed precipitation breaches documented thresholds.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {alerts.map((alert) => {
+                    const sev = String(alert.severity || '').toUpperCase();
+                    const isSevere = sev === 'CRITICAL' || sev === 'WARNING' || sev === 'HIGH';
+                    return (
                       <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                          alert.severity === 'High'
-                            ? 'bg-red-50 text-red-600 border border-red-200'
-                            : 'bg-amber-50 text-amber-600 border border-amber-200'
-                        }`}
+                        key={alert.id}
+                        className="bg-white p-4 rounded-xl border border-slate-200/90 shadow-sm flex items-start justify-between gap-4"
                       >
-                        <AlertTriangle className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center space-x-2">
-                          <h4 className="text-xs font-bold text-slate-900">{alert.title}</h4>
-                          <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">
-                            {alert.hazard_type}
-                          </span>
+                        <div className="flex items-start space-x-3.5">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                              isSevere
+                                ? 'bg-red-50 text-red-600 border border-red-200'
+                                : 'bg-amber-50 text-amber-600 border border-amber-200'
+                            }`}
+                          >
+                            <AlertTriangle className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="flex items-center space-x-2">
+                              <h4 className="text-xs font-bold text-slate-900">{alert.title}</h4>
+                              <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-medium">
+                                {alert.hazard_type}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                              {alert.message}
+                            </p>
+                            <div className="flex items-center space-x-3 text-[10px] text-slate-400 mt-2">
+                              <span className="font-semibold text-slate-700">{alert.location_name}, {alert.state}</span>
+                              <span>•</span>
+                              <span>{alert.created_at}</span>
+                            </div>
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                          {alert.message}
-                        </p>
-                        <div className="flex items-center space-x-3 text-[10px] text-slate-400 mt-2">
-                          <span className="font-semibold text-slate-700">{alert.location_name}, {alert.state}</span>
-                          <span>•</span>
-                          <span>{alert.created_at}</span>
-                        </div>
-                      </div>
-                    </div>
 
-                    <button
-                      onClick={() => {
-                        const loc = locations.find((l) => l.id === alert.location_id);
-                        if (loc) {
-                          handleSelectLocation(loc);
-                          setActiveTab('dashboard');
-                        }
-                      }}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex-shrink-0 transition-colors"
-                    >
-                      Locate on Map
-                    </button>
+                        <button
+                          onClick={() => {
+                            const loc = locations.find((l) => l.id === alert.location_id);
+                            if (loc) {
+                              handleSelectLocation(loc);
+                              setActiveTab('dashboard');
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex-shrink-0 transition-colors"
+                        >
+                          Locate on Map
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 6: HISTORICAL DATA */}
+          {activeTab === 'history' && (
+            <div className="space-y-5">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Historical Telemetry & Antecedent Saturation — {selectedLocation?.name || 'Select District'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    7-day precipitation history, 10-day Antecedent Saturation Index (ASI), stored weather archive, and nearby seismic events.
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    if (selectedLocation?.id) {
+                      setHistoryLoading(true);
+                      fetchHistory(selectedLocation.id, true).then((res) => {
+                        setHistoryData(res);
+                        setHistoryLoading(false);
+                      });
+                    }
+                  }}
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh History</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="lg:col-span-2">
+                  <RainfallChart rainfallTrend={historyData?.rainfall_trend_7d || liveWeather?.rainfall_trend_7d} />
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-3 text-xs">
+                  <h3 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+                    Antecedent Saturation Index (10-Day ASI)
+                  </h3>
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] text-slate-500 block">Computed ASI (decay = 0.85)</span>
+                    <span className="text-2xl font-extrabold text-slate-900">
+                      {historyData?.antecedent_saturation_index != null
+                        ? `${historyData.antecedent_saturation_index} mm`
+                        : 'No DB Observations'}
+                    </span>
                   </div>
-                ))}
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    ASI accumulates past daily rainfall using exponential hydrological decay to capture subsurface soil saturation before slope failure.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-3 text-xs">
+                  <h3 className="font-bold text-slate-900">Stored Weather Observations ({historyData?.db_observations?.length || 0})</h3>
+                  {historyData?.db_observations?.length > 0 ? (
+                    <div className="overflow-x-auto max-h-60 overflow-y-auto border border-slate-100 rounded-xl">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-slate-50 text-slate-500 uppercase text-[10px]">
+                          <tr>
+                            <th className="px-3 py-2">Time (UTC)</th>
+                            <th className="px-3 py-2">Source</th>
+                            <th className="px-3 py-2">24h Rain</th>
+                            <th className="px-3 py-2">Flag</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {historyData.db_observations.map((obs, idx) => (
+                            <tr key={idx}>
+                              <td className="px-3 py-1.5 font-mono text-slate-600">{String(obs.observation_time || '').slice(0, 16).replace('T', ' ')}</td>
+                              <td className="px-3 py-1.5 font-semibold text-slate-800">{obs.source_id}</td>
+                              <td className="px-3 py-1.5">{obs.rainfall_24h_mm != null ? `${obs.rainfall_24h_mm} mm` : '--'}</td>
+                              <td className="px-3 py-1.5">{obs.quality_flag}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-slate-400 py-4">No persisted DB observations yet for this district.</p>
+                  )}
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-3 text-xs">
+                  <h3 className="font-bold text-slate-900">Nearby Seismic Events (±3° Corridor)</h3>
+                  {historyData?.nearby_hazard_events?.length > 0 ? (
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {historyData.nearby_hazard_events.map((ev) => (
+                        <div key={ev.id} className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex justify-between items-center">
+                          <div>
+                            <span className="font-bold text-slate-800">M{ev.magnitude ?? '--'} {ev.hazard_type}</span>
+                            <span className="text-[10px] text-slate-500 block">Depth: {ev.depth_km ?? '--'} km • {ev.source}</span>
+                          </div>
+                          <span className="text-[10px] font-mono text-slate-500">{String(ev.event_time || '').slice(0, 16).replace('T', ' ')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-slate-400 py-4">No recorded seismic events stored in local corridor archive.</p>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
-          {/* TAB 6: REPORTS & EXPORT */}
+          {/* TAB 7: REPORTS & EXPORT */}
           {activeTab === 'reports' && (
             <div className="space-y-5">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -750,14 +927,14 @@ export default function App() {
                   National Hazard Assessment Report Generation
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Export hazard assessment briefs with academic disclaimers, terrain intelligence, and XGBoost SHAP logs.
+                  Export hazard assessment briefs (JSON & PDF) with academic disclaimers, terrain intelligence, FoS, and SHAP logs.
                 </p>
 
                 <div className="mt-5 space-y-3">
                   {filteredLocations.slice(0, 8).map((loc) => (
                     <div
                       key={loc.id}
-                      className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200/80"
+                      className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-50 rounded-xl border border-slate-200/80"
                     >
                       <div>
                         <span className="font-bold text-slate-800 text-xs">{loc.name}</span>
@@ -767,26 +944,167 @@ export default function App() {
                         </div>
                       </div>
 
-                      <button
-                        onClick={async () => {
-                          const rep = await (await import('./services/api')).exportReport(loc.id);
-                          if (rep) {
-                            const blob = new Blob([JSON.stringify(rep, null, 2)], { type: 'application/json' });
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement('a');
-                            a.href = url;
-                            a.download = `LANDSAFE_Report_${loc.name.replace(/\s+/g, '_')}.json`;
-                            a.click();
-                            URL.revokeObjectURL(url);
-                          }
-                        }}
-                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
-                      >
-                        <Download className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Export Report</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={async () => {
+                            const rep = await exportReport(loc.id);
+                            if (rep) {
+                              const blob = new Blob([JSON.stringify(rep, null, 2)], { type: 'application/json' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `LANDSAFE_Report_${loc.name.replace(/\s+/g, '_')}.json`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500" />
+                          <span>JSON</span>
+                        </button>
+                        <a
+                          href={exportReportPdfUrl(loc.id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-colors shadow-2xs"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </a>
+                      </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 8: SETTINGS & SYSTEM HEALTH */}
+          {activeTab === 'settings' && (
+            <div className="space-y-5">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    System Settings, Ingestion Health & Diagnostics
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Live provider health, manual ingestion triggers, process RAM telemetry, and ML model calibration notice.
+                  </p>
+                </div>
+                <button
+                  onClick={() => loadSystemSettings(true)}
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh Status</span>
+                </button>
+              </div>
+
+              {sourceMsg && (
+                <div className="p-3 bg-slate-900 text-white rounded-xl text-xs flex justify-between items-center">
+                  <span>{sourceMsg}</span>
+                  <button onClick={() => setSourceMsg(null)} className="text-slate-400 hover:text-white">✕</button>
+                </div>
+              )}
+
+              {/* Memory & Model Diagnostics */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-1">
+                  <div className="flex items-center space-x-2 text-slate-700 font-bold">
+                    <Server className="w-4 h-4 text-emerald-600" />
+                    <span>Process RAM Usage</span>
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900">
+                    {memoryData?.process_memory?.rss_mb != null ? `${memoryData.process_memory.rss_mb} MB` : '--'}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Budget: {memoryData?.process_memory?.render_budget_mb ?? 512} MB ({memoryData?.process_memory?.memory_pressure_pct ?? '--'}%)
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-1">
+                  <div className="flex items-center space-x-2 text-slate-700 font-bold">
+                    <Database className="w-4 h-4 text-blue-600" />
+                    <span>In-Memory Caches</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 pt-1">
+                    Weather: {memoryData?.caches?.weather_cache_entries ?? 0} • Satellite: {memoryData?.caches?.satellite_cache_entries ?? 0}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Locations Cached: {memoryData?.caches?.locations_cached ?? locations.length}
+                  </p>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-1">
+                  <div className="flex items-center space-x-2 text-slate-700 font-bold">
+                    <Activity className="w-4 h-4 text-amber-600" />
+                    <span>Model Status</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 pt-1">
+                    {modelMeta?.best_model || 'XGBoost'} ({modelMeta?.calibration || 'UNCALIBRATED'})
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    SHAP Lazy Loaded: {memoryData?.ml_status?.shap_explainer_loaded ? 'Yes' : 'On-Demand'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Data Source Health Table */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-sm space-y-3">
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  Registered Data Sources ({sourcesData?.total_sources ?? 0})
+                </h3>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase">
+                      <tr>
+                        <th className="px-3 py-2">Source</th>
+                        <th className="px-3 py-2">Provider</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2">Verified</th>
+                        <th className="px-3 py-2">Last Attempt</th>
+                        <th className="px-3 py-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(sourcesData?.sources || []).map((src) => (
+                        <tr key={src.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2 font-bold text-slate-800">{src.id}</td>
+                          <td className="px-3 py-2 text-slate-600">{src.provider}</td>
+                          <td className="px-3 py-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              src.health?.status === 'FRESH'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : src.health?.status === 'DEGRADED'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}>
+                              {src.health?.status || 'UNKNOWN'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-[11px]">{src.is_verified ? 'Yes' : 'Pending'}</td>
+                          <td className="px-3 py-2 text-[11px] text-slate-500 max-w-[220px] truncate">{src.health?.last_attempt_status || '--'}</td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              disabled={triggeringSource === src.id}
+                              onClick={async () => {
+                                setTriggeringSource(src.id);
+                                const res = await triggerSourceIngestion(src.id);
+                                setSourceMsg(res.ok ? `Triggered ${src.id}: ${res.data?.status || 'OK'}` : `Trigger ${src.id}: ${res.data?.detail || 'Failed'}`);
+                                setTriggeringSource(null);
+                                loadSystemSettings(true);
+                              }}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>{triggeringSource === src.id ? 'Running...' : 'Trigger'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>

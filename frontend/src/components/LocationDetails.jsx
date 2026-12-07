@@ -120,7 +120,9 @@ export default function LocationDetails({
   };
 
   const floodCategory = prediction?.flood_risk_category || location.flood_risk_category || 'Low Risk';
-  const factors = location.key_risk_factors || null;
+  const factors = prediction?.key_risk_factors || location.key_risk_factors || null;
+  const factorOfSafety = prediction?.factor_of_safety ?? location.factor_of_safety;
+  const modelUncertainty = prediction?.model_uncertainty ?? location.model_uncertainty;
   const imageSrc = location.image_url || 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=500&auto=format&fit=crop&q=60';
 
   return (
@@ -222,13 +224,24 @@ export default function LocationDetails({
           </div>
         )}
 
-        {/* Secondary Hazard Badge (Flood Risk) */}
+        {/* Secondary Hazard Badge (Flood Risk) + Geotechnical FoS */}
         <div className="mt-2 flex items-center justify-between px-3 py-1.5 bg-blue-50/60 border border-blue-100/80 rounded-lg text-xs">
           <span className="text-blue-800 font-medium text-[11px] flex items-center gap-1">
             <Droplet className="w-3.5 h-3.5 text-blue-500" /> Multi-Hazard Flood Risk:
           </span>
           <span className="font-semibold text-blue-700 text-[11px]">{floodCategory}</span>
         </div>
+
+        {factorOfSafety != null && (
+          <div className="mt-1.5 flex items-center justify-between px-3 py-1.5 bg-slate-50 border border-slate-200/80 rounded-lg text-[11px]">
+            <span className="text-slate-600 font-medium flex items-center gap-1">
+              <Mountain className="w-3.5 h-3.5 text-slate-500" /> Slope Factor of Safety (FoS):
+            </span>
+            <span className={`font-bold ${factorOfSafety < 1.0 ? 'text-red-600' : factorOfSafety < 1.3 ? 'text-amber-600' : 'text-emerald-600'}`}>
+              {factorOfSafety} {modelUncertainty != null ? `(±${Math.round(modelUncertainty * 100)}%)` : ''}
+            </span>
+          </div>
+        )}
 
         {/* 4-Cell Terrain Metrics */}
         <div className="grid grid-cols-2 gap-2 mt-3 text-xs">

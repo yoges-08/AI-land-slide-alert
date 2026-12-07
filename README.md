@@ -78,3 +78,25 @@ python -m pytest tests/ -v
 
 3. **Geotechnical Factor of Safety (FoS)**:
    - Infinite-slope geotechnical equilibrium incorporating pore water pressure, friction angles, and IS 1893 pseudo-static seismic acceleration.
+
+
+---
+
+## Known Limitations
+
+- **The ML model is trained on synthetic data** (`backend/ml/train_models.py` generates random samples). Risk scores are a prototype demonstration, not a validated prediction of real landslides.
+- Not an official warning system. Follow IMD, NDMA and NCS.
+
+## Security Notes
+
+- Operator endpoints (`/api/notifications/subscribers`, `/api/debug/memory`, `/api/sources/{id}/trigger`) require the `X-API-Key` header matching `ADMIN_API_KEY`. If the variable is empty, they return HTTP 503.
+- When real SMS delivery is enabled (Twilio configured and `NOTIFICATION_DEMO_MODE=false`), `/api/notifications/test` also requires `X-API-Key`.
+- Phone numbers are validated and stored in E.164 format; the public notification log shows masked numbers.
+- Subscribe, unsubscribe, test and assistant endpoints are rate limited per client IP.
+
+## Running Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests -v
+```

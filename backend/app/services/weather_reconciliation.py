@@ -214,7 +214,7 @@ class WeatherReconciliationService:
         elif not chosen_obs:
             chosen_obs = recent_obs[0]
 
-        asi_val = cls.compute_district_asi(district_id, db)
+        asi_val = cls.compute_district_asi(target_id, db)
 
         if not chosen_obs:
             return {

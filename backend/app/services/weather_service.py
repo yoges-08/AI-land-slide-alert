@@ -63,16 +63,28 @@ _WEATHER_CACHE_MAX_SIZE: int = 200  # Max 200 entries (~2 MB)
 
 # Shared HTTP client for weather requests to prevent connection churn & memory spikes
 _SHARED_WEATHER_CLIENT: Optional[httpx.AsyncClient] = None
+_SHARED_WEATHER_LOOP: Any = None
 
 
 async def _get_weather_http_client() -> httpx.AsyncClient:
-    """Get or create shared HTTP client for weather requests."""
-    global _SHARED_WEATHER_CLIENT
-    if _SHARED_WEATHER_CLIENT is None or _SHARED_WEATHER_CLIENT.is_closed:
+    """Get or create shared HTTP client bound to the current running event loop."""
+    global _SHARED_WEATHER_CLIENT, _SHARED_WEATHER_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if (
+        _SHARED_WEATHER_CLIENT is None
+        or _SHARED_WEATHER_CLIENT.is_closed
+        or (loop is not None and _SHARED_WEATHER_LOOP is not None and _SHARED_WEATHER_LOOP is not loop)
+    ):
         _SHARED_WEATHER_CLIENT = httpx.AsyncClient(
             timeout=settings.OPEN_METEO_TIMEOUT_S,
             limits=httpx.Limits(max_connections=5, max_keepalive_connections=2),
         )
+        _SHARED_WEATHER_LOOP = loop
+    elif _SHARED_WEATHER_LOOP is None and loop is not None:
+        _SHARED_WEATHER_LOOP = loop
     return _SHARED_WEATHER_CLIENT
 
 

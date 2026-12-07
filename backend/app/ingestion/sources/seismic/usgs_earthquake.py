@@ -105,5 +105,33 @@ class UsgsEarthquakeSource(BaseSource):
         return records
 
     def store(self, records: List[Dict[str, Any]], db: Session) -> int:
-        """Store or log seismic events."""
-        return len(records)
+        """Upsert seismic events into hazard_events table idempotently."""
+        if not records or db is None:
+            return 0
+        from backend.app.models.db_models import HazardEvent
+
+        stored = 0
+        for rec in records:
+            evt_id = str(rec.get("event_id") or "")[:50]
+            if not evt_id:
+                continue
+            existing = db.query(HazardEvent).filter(HazardEvent.id == evt_id).first()
+            if existing:
+                existing.magnitude = rec.get("magnitude")
+                existing.depth_km = rec.get("depth_km")
+                existing.event_time = rec.get("event_time") or utcnow()
+            else:
+                db.add(HazardEvent(
+                    id=evt_id,
+                    hazard_type="EARTHQUAKE",
+                    event_time=rec.get("event_time") or utcnow(),
+                    magnitude=rec.get("magnitude"),
+                    depth_km=rec.get("depth_km"),
+                    latitude=float(rec.get("latitude", 0.0)),
+                    longitude=float(rec.get("longitude", 0.0)),
+                    source=self.source_id,
+                    disclosure="USGS FDSN real-time feed (detection only, not prediction).",
+                ))
+            stored += 1
+        db.commit()
+        return stored

@@ -131,6 +131,8 @@ export default function RiskMap({
     return '#64748b'; // Neutral slate
   };
 
+  const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 flex flex-col h-full relative overflow-hidden">
       {/* Map Header */}
@@ -180,18 +182,19 @@ export default function RiskMap({
         >
           <MapRecenter center={activeCenter} zoom={currentZoom} />
 
-          {/* Base Tile Layer */}
-          {baseMap === 'satellite' ? (
+          {/* Base Tile Layer (Open Data: Carto Voyager + NASA GIBS MODIS Satellite Overlay) */}
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+            url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
+            maxZoom={19}
+          />
+          {baseMap === 'satellite' && (
             <TileLayer
-              attribution='&copy; <a href="https://www.esri.com/">Esri</a>, Earthstar Geographics, Maxar'
-              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              attribution="NASA GIBS MODIS Terra TrueColor"
+              url={`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/${gibsDate}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`}
+              maxNativeZoom={9}
               maxZoom={19}
-            />
-          ) : (
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-              maxZoom={19}
+              opacity={0.82}
             />
           )}
 
@@ -298,7 +301,9 @@ export default function RiskMap({
 
             // Use animated pulsing DivIcon markers for Critical and High risk
             if (isCritical) {
-              return (
+              const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+
+  return (
                 <Marker
                   key={loc.id}
                   position={[loc.latitude, loc.longitude]}
@@ -313,7 +318,9 @@ export default function RiskMap({
             }
 
             if (isHigh) {
-              return (
+              const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+
+  return (
                 <Marker
                   key={loc.id}
                   position={[loc.latitude, loc.longitude]}
@@ -328,7 +335,9 @@ export default function RiskMap({
             }
 
             // Standard Circle Markers for Moderate, Low, or other layer overlays
-            return (
+            const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+
+  return (
               <CircleMarker
                 key={loc.id}
                 center={[loc.latitude, loc.longitude]}
@@ -371,11 +380,11 @@ export default function RiskMap({
           </div>
           <div className="flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-            <span className="text-[11px] font-medium text-slate-700">Moderate (40-59%)</span>
+            <span className="text-[11px] font-medium text-slate-700">Moderate (35-59%)</span>
           </div>
           <div className="flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-            <span className="text-[11px] font-medium text-slate-700">Low (&lt;40%)</span>
+            <span className="text-[11px] font-medium text-slate-700">Low (&lt;35%)</span>
           </div>
           <div className="flex items-center space-x-1.5 border-l border-slate-200 pl-2">
             <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />

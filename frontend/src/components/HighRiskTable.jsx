@@ -47,9 +47,10 @@ export default function HighRiskTable({ locations = [], onSelectLocation, onView
                 highRiskSorted.map((loc) => {
                   const rawProb = loc.hazard_index ?? loc.risk_probability;
                   const prob = rawProb != null ? Math.round(rawProb * 100) : null;
-                  const isHigh = loc.risk_category === 'High' || (prob != null && prob >= 70);
-                  const isLow = loc.risk_category === 'Low' || (prob != null && prob < 30);
-                  const displayCategory = loc.risk_category || (prob != null ? (isHigh ? 'High' : isLow ? 'Low' : 'Moderate') : '--');
+                  const isCritical = loc.risk_category === 'Critical' || (prob != null && prob >= 80);
+                  const isHigh = !isCritical && (loc.risk_category === 'High' || (prob != null && prob >= 60));
+                  const isLow = loc.risk_category === 'Low' || (prob != null && prob < 35);
+                  const displayCategory = loc.risk_category || (prob != null ? (isCritical ? 'Critical' : isHigh ? 'High' : isLow ? 'Low' : 'Moderate') : '--');
 
                   return (
                     <tr
@@ -65,10 +66,10 @@ export default function HighRiskTable({ locations = [], onSelectLocation, onView
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold">
                           <span
                             className={`w-2 h-2 rounded-full ${
-                              isHigh ? 'bg-red-500' : isLow ? 'bg-emerald-500' : 'bg-amber-500'
+                              isCritical ? 'bg-red-500' : isHigh ? 'bg-orange-500' : isLow ? 'bg-emerald-500' : 'bg-amber-500'
                             }`}
                           />
-                          <span className={isHigh ? 'text-red-600' : isLow ? 'text-emerald-600' : 'text-amber-600'}>
+                          <span className={isCritical ? 'text-red-600' : isHigh ? 'text-orange-600' : isLow ? 'text-emerald-600' : 'text-amber-600'}>
                             {displayCategory}
                           </span>
                         </span>

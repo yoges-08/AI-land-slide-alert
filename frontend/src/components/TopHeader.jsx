@@ -73,8 +73,10 @@ export default function TopHeader({
                 <div className="flex items-center space-x-2">
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                      loc.risk_category === 'High'
+                      loc.risk_category === 'Critical'
                         ? 'bg-red-50 text-red-600 border border-red-200'
+                        : loc.risk_category === 'High'
+                        ? 'bg-orange-50 text-orange-600 border border-orange-200'
                         : loc.risk_category === 'Moderate'
                         ? 'bg-amber-50 text-amber-600 border border-amber-200'
                         : 'bg-emerald-50 text-emerald-600 border border-emerald-200'

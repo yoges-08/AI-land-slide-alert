@@ -11,14 +11,16 @@ infrastructure and are kept untouched. Only the meaning of the number changed.
 M6 either retrains on real labelled events with time-based splits, or replaces
 this with a susceptibility x trigger index.
 """
-import os
+import gc
 import json
+import math
+import os
 from pathlib import Path
 from typing import Dict, Any
 import numpy as np
 import pandas as pd
 import joblib
-import shap
+import xgboost as xgb
 
 MODELS_DIR = Path(__file__).resolve().parent.parent.parent / "ml" / "models"
 
@@ -29,35 +31,66 @@ _FLOOD_MODEL = None
 _METADATA = None
 _SHAP_EXPLAINER = None
 
+class _NativeXGBShapExplainer:
+    """Compute exact TreeSHAP values via XGBoost C++ pred_contribs without loading shap/numba (~70 MB saved)."""
+
+    def __init__(self, model):
+        self._model = model
+        self._fallback = None
+        if not hasattr(model, "get_booster"):
+            import shap
+            self._fallback = shap.TreeExplainer(model)
+
+    def shap_values(self, X):
+        if self._fallback is not None:
+            return self._fallback.shap_values(X)
+        dmat = xgb.DMatrix(X)
+        contribs = self._model.get_booster().predict(dmat, pred_contribs=True)
+        return contribs[:, :-1]
+
+
+def _limit_model_threads(model) -> None:
+    """Force single-threaded inference so multi-core Render hosts do not spawn thread pools."""
+    if model is None:
+        return
+    try:
+        if hasattr(model, "n_jobs"):
+            model.n_jobs = 1
+        if hasattr(model, "set_params"):
+            params = model.get_params(deep=False)
+            if "n_jobs" in params:
+                model.set_params(n_jobs=1)
+        if hasattr(model, "get_booster"):
+            model.get_booster().set_param({"nthread": 1})
+    except Exception:
+        pass
+
+
 def load_ml_assets():
     global _LANDSLIDE_MODEL, _PREPROCESSOR, _FLOOD_MODEL, _METADATA, _SHAP_EXPLAINER
     if _LANDSLIDE_MODEL is None:
         model_path = MODELS_DIR / "best_landslide_model.joblib"
         prep_path = MODELS_DIR / "preprocessor.joblib"
-        flood_path = MODELS_DIR / "flood_model.joblib"
         meta_path = MODELS_DIR / "model_metadata.json"
 
         if model_path.exists() and prep_path.exists():
             _LANDSLIDE_MODEL = joblib.load(model_path)
+            _limit_model_threads(_LANDSLIDE_MODEL)
             _PREPROCESSOR = joblib.load(prep_path)
-            # Lazy flood model: Don't load at startup to save ~15-30 MB RAM.
-            # It will be loaded on first flood prediction request.
             _FLOOD_MODEL = None
             if meta_path.exists():
                 with open(meta_path, "r", encoding="utf-8") as f:
                     _METADATA = json.load(f)
-            
-            # Lazy SHAP: Do not create TreeExplainer at startup to save ~10-20 MB RAM.
-            # It will be created on first on-demand SHAP computation.
             _SHAP_EXPLAINER = None
+            gc.collect()
 
 
 def _get_shap_explainer():
-    """Get or lazily construct the SHAP TreeExplainer."""
+    """Get or lazily construct the lightweight native TreeSHAP explainer."""
     global _SHAP_EXPLAINER
     if _SHAP_EXPLAINER is None and _LANDSLIDE_MODEL is not None:
         try:
-            _SHAP_EXPLAINER = shap.TreeExplainer(_LANDSLIDE_MODEL)
+            _SHAP_EXPLAINER = _NativeXGBShapExplainer(_LANDSLIDE_MODEL)
         except Exception as e:
             print(f"Warning initializing SHAP explainer lazily: {e}")
     return _SHAP_EXPLAINER
@@ -97,6 +130,57 @@ def prepare_feature_dataframe(features: Dict[str, Any]) -> pd.DataFrame:
     }
     return pd.DataFrame([row])
 
+def compute_geotechnical_fos(features: Dict[str, Any], ml_hazard_index: float) -> Dict[str, Any]:
+    """Infinite-slope geotechnical Factor of Safety (FoS) with IS 1893 seismicity.
+
+    Follows ARCHITECTURE.md Section 5:
+      FoS = (c' + c_r + (gamma*z - gamma_w*h_w)*cos^2(theta)*tan(phi')) /
+            (gamma*z*sin(theta)*cos(theta) + k_h*gamma*z*cos(theta))
+    """
+    slope_deg = min(85.0, max(1.0, float(features.get("slope", 15.0) or 15.0)))
+    theta = math.radians(slope_deg)
+    rain_24h = max(0.0, float(features.get("rainfall_24h", 0.0) or 0.0))
+    rain_7d = max(0.0, float(features.get("rainfall_7d_cumulative", 0.0) or 0.0))
+    veg = float(features.get("vegetation_index", 0.5) if features.get("vegetation_index") is not None else 0.5)
+    geo = str(features.get("geology", "") or "").lower()
+
+    # Geotechnical parameters (kPa, kN/m^3, degrees)
+    gamma = 18.5
+    gamma_w = 9.81
+    z = 2.5
+    c_eff = 4.5 if ("shale" in geo or "phyllite" in geo or "siwalik" in geo) else 8.0
+    phi_deg = 29.0 if ("shale" in geo or "phyllite" in geo) else 33.0
+    c_root = max(0.0, min(6.0, veg * 6.0))
+
+    # Saturation height ratio h_w / z driven by 24h & 7d rainfall
+    sat_ratio = min(1.0, (rain_24h / 180.0) * 0.65 + (rain_7d / 450.0) * 0.35)
+    h_w = z * sat_ratio
+
+    # Pseudo-static seismic coefficient k_h from IS 1893 zone or state belt
+    seismic_zone = int(features.get("is_1893_seismic_zone") or 4)
+    pga = {2: 0.10, 3: 0.16, 4: 0.24, 5: 0.36}.get(seismic_zone, 0.20)
+    k_h = 0.5 * pga * 0.35  # Operational pseudo-static fraction
+
+    cos_t = math.cos(theta)
+    sin_t = math.sin(theta)
+    normal_eff = max(0.0, (gamma * z - gamma_w * h_w)) * (cos_t ** 2)
+    resisting = c_eff + c_root + normal_eff * math.tan(math.radians(phi_deg))
+    driving = max(0.01, gamma * z * sin_t * cos_t + k_h * gamma * z * cos_t)
+    fos = round(min(5.0, max(0.15, resisting / driving)), 3)
+
+    susceptibility_score = round(min(1.0, max(0.0, (slope_deg - 5.0) / 40.0)), 3)
+    trigger_score = round(min(1.0, max(0.0, sat_ratio)), 3)
+    phys_index = min(1.0, max(0.0, 1.0 - (fos / 1.5)))
+    uncertainty = round(abs(phys_index - float(ml_hazard_index)), 4)
+
+    return {
+        "factor_of_safety": fos,
+        "susceptibility_score": susceptibility_score,
+        "trigger_score": trigger_score,
+        "model_uncertainty": uncertainty,
+    }
+
+
 def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
     """
     Executes inference pipeline and computes SHAP feature importance breakdown.
@@ -129,6 +213,8 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
         if flood_path.exists():
             try:
                 _FLOOD_MODEL = joblib.load(flood_path)
+                _limit_model_threads(_FLOOD_MODEL)
+                gc.collect()
             except Exception:
                 pass
     if _FLOOD_MODEL is not None:
@@ -185,11 +271,17 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
         "historical_landslide": _bar(features.get("historical_landslides"), 10.0),
     }
 
+    physics = compute_geotechnical_fos(features, landslide_index)
+
     return {
         "hazard_index": landslide_index,
         "risk_category": risk_category,
         "flood_index": flood_index,
         "flood_risk_category": flood_category,
+        "factor_of_safety": physics["factor_of_safety"],
+        "susceptibility_score": physics["susceptibility_score"],
+        "trigger_score": physics["trigger_score"],
+        "model_uncertainty": physics["model_uncertainty"],
         "key_risk_factors": key_factors_pct,
         "top_factors": top_factors_summary,
         "shap_values": shap_factors,
