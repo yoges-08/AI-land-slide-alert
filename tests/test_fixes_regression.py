@@ -188,3 +188,123 @@ def test_keep_alive_disabled_by_default_even_with_self_ping_url(monkeypatch):
 
     with TestClient(app):
         assert called == []
+
+
+@pytest.mark.parametrize(
+    "raw_url,expected_url",
+    [
+        (
+            "postgresql://user:pass@ep-cool-rain.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require",
+            "postgresql+psycopg2://user:pass@ep-cool-rain.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require",
+        ),
+        (
+            "postgres://user:pass@host:5432/landsafe?sslmode=require",
+            "postgresql+psycopg2://user:pass@host:5432/landsafe?sslmode=require",
+        ),
+        (
+            "  postgresql://user:pass@host:5432/landsafe?sslmode=require  ",
+            "postgresql+psycopg2://user:pass@host:5432/landsafe?sslmode=require",
+        ),
+        (
+            "postgresql+psycopg2://user:pass@host:5432/landsafe?sslmode=require",
+            "postgresql+psycopg2://user:pass@host:5432/landsafe?sslmode=require",
+        ),
+        (
+            "postgresql+asyncpg://user:pass@host:5432/landsafe",
+            "postgresql+asyncpg://user:pass@host:5432/landsafe",
+        ),
+        (
+            "sqlite:///./landsafe.db",
+            "sqlite:///./landsafe.db",
+        ),
+    ],
+)
+def test_settings_normalizes_postgres_database_url(raw_url, expected_url):
+    from backend.app.core.config import Settings
+
+    cfg = Settings(_env_file=None, DATABASE_URL=raw_url)
+    assert cfg.DATABASE_URL == expected_url
+
+
+def test_settings_normalizes_database_url_from_env_for_sqlalchemy(monkeypatch):
+    from sqlalchemy import create_engine
+    from backend.app.core.config import Settings
+
+    neon_url = "postgresql://user:pass@ep-cool-rain.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    monkeypatch.setenv("DATABASE_URL", neon_url)
+
+    cfg = Settings(_env_file=None)
+    assert cfg.DATABASE_URL == (
+        "postgresql+psycopg2://user:pass@ep-cool-rain.us-east-2.aws.neon.tech/neondb"
+        "?sslmode=require&channel_binding=require"
+    )
+
+    engine = create_engine(cfg.DATABASE_URL)
+    try:
+        assert engine.dialect.driver == "psycopg2"
+    finally:
+        engine.dispose()
+
+
+def test_postgres_queries_do_not_emit_postgis_st_asewkb_by_default():
+    import os
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env["DATABASE_URL"] = "postgresql://user:pass@host/db?sslmode=require&channel_binding=require"
+    env.pop("ENABLE_POSTGIS", None)
+
+    code = (
+        "from sqlalchemy import select; "
+        "from sqlalchemy.dialects import postgresql; "
+        "from backend.app.core.config import settings; "
+        "from backend.app.models.db_models import HAS_GEOALCHEMY, State, District, HazardEvent; "
+        "assert settings.DATABASE_URL.startswith('postgresql+psycopg2://'); "
+        "assert settings.ENABLE_POSTGIS is False; "
+        "assert HAS_GEOALCHEMY is False; "
+        "dialect = postgresql.dialect(); "
+        "sqls = [str(select(m).compile(dialect=dialect)) for m in (State, District, HazardEvent)]; "
+        "assert all('ST_AsEWKB' not in s for s in sqls), sqls"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}"
+
+
+def test_alembic_upgrade_head_then_seed_database_on_fresh_sqlite(monkeypatch, tmp_path):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.app.core.config import settings
+    from backend.app.models.db_models import DataSource, ModelVersion, SourceHealth, State
+    from backend.app.services.db_seeder import seed_database
+
+    db_path = tmp_path / "alembic_fresh.db"
+    db_url = f"sqlite:///{db_path}"
+    monkeypatch.setattr(settings, "DATABASE_URL", db_url)
+
+    alembic_cfg = Config("alembic.ini")
+    command.upgrade(alembic_cfg, "head")
+
+    engine = create_engine(db_url, connect_args={"check_same_thread": False})
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    try:
+        with Session() as db:
+            assert seed_database(db=db) is True
+            assert db.query(ModelVersion).count() >= 2
+            assert db.query(State).count() >= 1
+            assert db.query(District).count() >= 1
+            assert db.query(DataSource).count() >= 1
+            assert db.query(SourceHealth).count() >= 1
+    finally:
+        engine.dispose()
+        if db_path.exists():
+            db_path.unlink()

@@ -6,6 +6,7 @@ they are stated with their documented provider cadence, not guessed.
 """
 import os
 from typing import Literal
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 # --- Advisory notice -------------------------------------------------------
@@ -31,6 +32,20 @@ class Settings(BaseSettings):
     # M1 replaces SQLite with PostgreSQL+PostGIS. Left here so nothing breaks
     # before the migration lands; no code currently opens a connection.
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./landsafe.db")
+    ENABLE_POSTGIS: bool = os.getenv("ENABLE_POSTGIS", "false").lower() in ("true", "1", "yes")
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, v: object) -> object:
+        """Normalize postgres(ql):// URLs to postgresql+psycopg2:// for SQLAlchemy 2.1+."""
+        if not isinstance(v, str):
+            return v
+        url = v.strip()
+        if url.startswith("postgres://"):
+            return "postgresql+psycopg2://" + url[len("postgres://"):]
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg2://" + url[len("postgresql://"):]
+        return url
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,https://ai-land-slide-alert.vercel.app"
     # Optional regex for extra allowed origins (e.g. Vercel preview URLs). Empty = disabled.

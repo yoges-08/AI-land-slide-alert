@@ -23,7 +23,7 @@ from sqlalchemy.orm import declarative_base, relationship
 
 from backend.app.core.config import settings
 
-if settings.DATABASE_URL.startswith("postgresql"):
+if settings.DATABASE_URL.startswith("postgresql") and settings.ENABLE_POSTGIS:
     from geoalchemy2 import Geometry
     HAS_GEOALCHEMY = True
 else:
