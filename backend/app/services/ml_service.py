@@ -96,6 +96,18 @@ def _get_shap_explainer():
     return _SHAP_EXPLAINER
 
 
+def _opt_float(features: Dict[str, Any], key: str, default: float) -> float:
+    """Return float(features[key]) when present and non-None, else default (preserves 0.0)."""
+    val = features.get(key)
+    return float(val) if val is not None else default
+
+
+def _opt_int(features: Dict[str, Any], key: str, default: int) -> int:
+    """Return int(features[key]) when present and non-None, else default (preserves 0)."""
+    val = features.get(key)
+    return int(val) if val is not None else default
+
+
 def prepare_feature_dataframe(features: Dict[str, Any]) -> pd.DataFrame:
     """
     Constructs a single-row DataFrame aligned with training columns.
@@ -107,25 +119,25 @@ def prepare_feature_dataframe(features: Dict[str, Any]) -> pd.DataFrame:
         raise ValueError(f"Missing mandatory physical feature(s) for landslide inference: {', '.join(missing)}")
 
     row = {
-        "rainfall_1h": float(features.get("rainfall_1h", 0.0) or 0.0),
+        "rainfall_1h": _opt_float(features, "rainfall_1h", 0.0),
         "rainfall_24h": float(features["rainfall_24h"]),
-        "rainfall_7d_cumulative": float(features.get("rainfall_7d_cumulative", 0.0) or 0.0),
-        "rainfall_intensity": float(features.get("rainfall_intensity", 0.0) or 0.0),
+        "rainfall_7d_cumulative": _opt_float(features, "rainfall_7d_cumulative", 0.0),
+        "rainfall_intensity": _opt_float(features, "rainfall_intensity", 0.0),
         "slope": float(features["slope"]),
         "elevation": float(features["elevation"]),
-        "distance_road": float(features.get("distance_road", 200.0) or 200.0),
-        "distance_river": float(features.get("distance_river", 500.0) or 500.0),
-        "historical_landslides": int(features.get("historical_landslides", 0) or 0),
-        "snow_cover_pct": float(features.get("snow_cover_pct", 0.0) or 0.0),
-        "snowmelt_rate": float(features.get("snowmelt_rate", 0.0) or 0.0),
-        "bare_soil_pct": float(features.get("bare_soil_pct", 15.0) or 15.0),
-        "vegetation_index": float(features.get("vegetation_index", 0.65) or 0.65),
-        "latitude": float(features.get("latitude", 26.0) or 26.0),
-        "longitude": float(features.get("longitude", 92.0) or 92.0),
-        "soil_type": str(features.get("soil_type", "Loam") or "Loam"),
-        "land_cover": str(features.get("land_cover", "Dense Forest") or "Dense Forest"),
-        "geology": str(features.get("geology", "Phyllite & Schist") or "Phyllite & Schist"),
-        "aspect": str(features.get("aspect", "N") or "N"),
+        "distance_road": _opt_float(features, "distance_road", 200.0),
+        "distance_river": _opt_float(features, "distance_river", 500.0),
+        "historical_landslides": _opt_int(features, "historical_landslides", 0),
+        "snow_cover_pct": _opt_float(features, "snow_cover_pct", 0.0),
+        "snowmelt_rate": _opt_float(features, "snowmelt_rate", 0.0),
+        "bare_soil_pct": _opt_float(features, "bare_soil_pct", 15.0),
+        "vegetation_index": _opt_float(features, "vegetation_index", 0.65),
+        "latitude": _opt_float(features, "latitude", 26.0),
+        "longitude": _opt_float(features, "longitude", 92.0),
+        "soil_type": str(features.get("soil_type") or "Loam"),
+        "land_cover": str(features.get("land_cover") or "Dense Forest"),
+        "geology": str(features.get("geology") or "Phyllite & Schist"),
+        "aspect": str(features.get("aspect") or "N"),
         "farm_change_flag": int(bool(features.get("farm_change_flag", False))),
     }
     return pd.DataFrame([row])
@@ -137,11 +149,11 @@ def compute_geotechnical_fos(features: Dict[str, Any], ml_hazard_index: float) -
       FoS = (c' + c_r + (gamma*z - gamma_w*h_w)*cos^2(theta)*tan(phi')) /
             (gamma*z*sin(theta)*cos(theta) + k_h*gamma*z*cos(theta))
     """
-    slope_deg = min(85.0, max(1.0, float(features.get("slope", 15.0) or 15.0)))
+    slope_deg = min(85.0, max(0.0, _opt_float(features, "slope", 15.0)))
     theta = math.radians(slope_deg)
-    rain_24h = max(0.0, float(features.get("rainfall_24h", 0.0) or 0.0))
-    rain_7d = max(0.0, float(features.get("rainfall_7d_cumulative", 0.0) or 0.0))
-    veg = float(features.get("vegetation_index", 0.5) if features.get("vegetation_index") is not None else 0.5)
+    rain_24h = max(0.0, _opt_float(features, "rainfall_24h", 0.0))
+    rain_7d = max(0.0, _opt_float(features, "rainfall_7d_cumulative", 0.0))
+    veg = _opt_float(features, "vegetation_index", 0.5)
     geo = str(features.get("geology", "") or "").lower()
 
     # Geotechnical parameters (kPa, kN/m^3, degrees)
