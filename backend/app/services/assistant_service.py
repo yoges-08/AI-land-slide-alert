@@ -503,7 +503,13 @@ async def execute_grounded_fallback(
             eq_lines = []
             for e in eqs:
                 reg_tag = "*(Regional Trigger)*" if e.get("is_regional_trigger") else ""
-                eq_lines.append(f"- **M{e['magnitude']:.1f}** — {e['place']} (Depth: {e['depth_km']:.1f} km) • *{e['time_ist']}* {reg_tag}")
+                mag = e.get("magnitude")
+                depth = e.get("depth_km")
+                mag_str = f"M{float(mag):.1f}" if mag is not None else "M?"
+                depth_str = f"{float(depth):.1f} km" if depth is not None else "Unknown depth"
+                place_str = e.get("place") or "Unknown location"
+                time_str = e.get("time_ist") or "Unknown time"
+                eq_lines.append(f"- **{mag_str}** — {place_str} (Depth: {depth_str}) • *{time_str}* {reg_tag}")
             
             reply = (
                 f"### 🌐 Recent Regional Seismic Activity\n\n"
