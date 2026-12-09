@@ -88,3 +88,59 @@ def test_compute_geotechnical_fos_rejects_nan_inputs():
             ml_hazard_index=float("nan"),
         )
 
+
+# ---------------------------------------------------------------------------
+# Bug 3: NaN model outputs masked as 0.02 Low risk & _bar(NaN) crash
+# ---------------------------------------------------------------------------
+
+
+def test_predict_risk_rejects_nan_landslide_model_output(monkeypatch):
+    import numpy as np
+
+    ml_service.load_ml_assets()
+
+    class _NaNModel:
+        def predict_proba(self, X):
+            return np.array([[float("nan"), float("nan")]])
+
+    monkeypatch.setattr(ml_service, "_LANDSLIDE_MODEL", _NaNModel())
+    monkeypatch.setattr(ml_service, "_SHAP_EXPLAINER", None)
+    with pytest.raises(ValueError, match="non-finite"):
+        ml_service.predict_risk({"rainfall_24h": 100.0, "slope": 30.0, "elevation": 1000.0})
+
+
+def test_predict_risk_sets_flood_index_none_when_flood_model_returns_nan(monkeypatch):
+    import numpy as np
+
+    ml_service.load_ml_assets()
+
+    class _NaNFloodModel:
+        def predict_proba(self, X):
+            return np.array([[float("nan"), float("nan")]])
+
+    monkeypatch.setattr(ml_service, "_FLOOD_MODEL", _NaNFloodModel())
+    res = ml_service.predict_risk({"rainfall_24h": 100.0, "slope": 30.0, "elevation": 1000.0})
+    assert res["flood_index"] is None
+    assert res["flood_risk_category"] is None
+
+
+def test_predict_risk_handles_nan_optional_feature_in_key_risk_factors():
+    res = ml_service.predict_risk(
+        {
+            "rainfall_24h": 100.0,
+            "slope": 30.0,
+            "elevation": 1000.0,
+            "bare_soil_pct": float("nan"),
+        }
+    )
+    assert res["key_risk_factors"]["land_cover_change"] is None
+    assert math.isfinite(res["hazard_index"])
+
+
+def test_prepare_feature_dataframe_rejects_nan_mandatory_feature():
+    with pytest.raises(ValueError, match="finite"):
+        ml_service.prepare_feature_dataframe(
+            {"rainfall_24h": float("nan"), "slope": 30.0, "elevation": 1000.0}
+        )
+
+

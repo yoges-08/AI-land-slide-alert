@@ -96,16 +96,26 @@ def _get_shap_explainer():
     return _SHAP_EXPLAINER
 
 
-def _opt_float(features: Dict[str, Any], key: str, default: float) -> float:
+def _opt_float(features: Dict[str, Any], key: str, default: float, *, finite_fallback: bool = False) -> float:
     """Return float(features[key]) when present and non-None, else default (preserves 0.0)."""
     val = features.get(key)
-    return float(val) if val is not None else default
+    if val is None:
+        return default
+    num = float(val)
+    if finite_fallback and not math.isfinite(num):
+        return default
+    return num
 
 
 def _opt_int(features: Dict[str, Any], key: str, default: int) -> int:
     """Return int(features[key]) when present and non-None, else default (preserves 0)."""
     val = features.get(key)
-    return int(val) if val is not None else default
+    if val is None:
+        return default
+    num = float(val)
+    if not math.isfinite(num):
+        return default
+    return int(num)
 
 
 def prepare_feature_dataframe(features: Dict[str, Any]) -> pd.DataFrame:
@@ -117,23 +127,26 @@ def prepare_feature_dataframe(features: Dict[str, Any]) -> pd.DataFrame:
     missing = [k for k in mandatory if features.get(k) is None]
     if missing:
         raise ValueError(f"Missing mandatory physical feature(s) for landslide inference: {', '.join(missing)}")
+    for k in mandatory:
+        if not math.isfinite(float(features[k])):
+            raise ValueError(f"Mandatory physical feature '{k}' must be a finite number, got {features[k]!r}")
 
     row = {
-        "rainfall_1h": _opt_float(features, "rainfall_1h", 0.0),
+        "rainfall_1h": _opt_float(features, "rainfall_1h", 0.0, finite_fallback=True),
         "rainfall_24h": float(features["rainfall_24h"]),
-        "rainfall_7d_cumulative": _opt_float(features, "rainfall_7d_cumulative", 0.0),
-        "rainfall_intensity": _opt_float(features, "rainfall_intensity", 0.0),
+        "rainfall_7d_cumulative": _opt_float(features, "rainfall_7d_cumulative", 0.0, finite_fallback=True),
+        "rainfall_intensity": _opt_float(features, "rainfall_intensity", 0.0, finite_fallback=True),
         "slope": float(features["slope"]),
         "elevation": float(features["elevation"]),
-        "distance_road": _opt_float(features, "distance_road", 200.0),
-        "distance_river": _opt_float(features, "distance_river", 500.0),
+        "distance_road": _opt_float(features, "distance_road", 200.0, finite_fallback=True),
+        "distance_river": _opt_float(features, "distance_river", 500.0, finite_fallback=True),
         "historical_landslides": _opt_int(features, "historical_landslides", 0),
-        "snow_cover_pct": _opt_float(features, "snow_cover_pct", 0.0),
-        "snowmelt_rate": _opt_float(features, "snowmelt_rate", 0.0),
-        "bare_soil_pct": _opt_float(features, "bare_soil_pct", 15.0),
-        "vegetation_index": _opt_float(features, "vegetation_index", 0.65),
-        "latitude": _opt_float(features, "latitude", 26.0),
-        "longitude": _opt_float(features, "longitude", 92.0),
+        "snow_cover_pct": _opt_float(features, "snow_cover_pct", 0.0, finite_fallback=True),
+        "snowmelt_rate": _opt_float(features, "snowmelt_rate", 0.0, finite_fallback=True),
+        "bare_soil_pct": _opt_float(features, "bare_soil_pct", 15.0, finite_fallback=True),
+        "vegetation_index": _opt_float(features, "vegetation_index", 0.65, finite_fallback=True),
+        "latitude": _opt_float(features, "latitude", 26.0, finite_fallback=True),
+        "longitude": _opt_float(features, "longitude", 92.0, finite_fallback=True),
         "soil_type": str(features.get("soil_type") or "Loam"),
         "land_cover": str(features.get("land_cover") or "Dense Forest"),
         "geology": str(features.get("geology") or "Phyllite & Schist"),
@@ -236,6 +249,8 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
 
     # Landslide prediction
     landslide_index = float(_LANDSLIDE_MODEL.predict_proba(X_proc)[0, 1])
+    if not math.isfinite(landslide_index):
+        raise ValueError(f"Landslide model returned non-finite hazard index: {landslide_index!r}")
     landslide_index = round(min(0.98, max(0.02, landslide_index)), 4)
 
     if landslide_index >= 0.80:
@@ -261,6 +276,8 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
     if _FLOOD_MODEL is not None:
         try:
             flood_index = float(_FLOOD_MODEL.predict_proba(X_proc)[0, 1])
+            if not math.isfinite(flood_index):
+                raise ValueError(f"Flood model returned non-finite hazard index: {flood_index!r}")
             flood_index = round(min(0.98, max(0.01, flood_index)), 4)
         except Exception as exc:
             print(f"Flood model inference failed: {exc}")
@@ -303,7 +320,10 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
     def _bar(value, scale, floor=0, cap=100):
         if value is None:
             return None
-        return min(cap, max(floor, int((float(value) / scale) * 100)))
+        num = float(value)
+        if not math.isfinite(num) or scale <= 0:
+            return None
+        return min(cap, max(floor, int((num / scale) * 100)))
 
     key_factors_pct = {
         "heavy_rainfall": _bar(features.get("rainfall_24h"), 150.0),
