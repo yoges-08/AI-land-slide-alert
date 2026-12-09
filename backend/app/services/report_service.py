@@ -11,10 +11,33 @@ from backend.app.models.db_models import Report
 logger = logging.getLogger(__name__)
 
 
+def _normalize_pdf_text(text: str) -> str:
+    """Replace common Unicode punctuation with ASCII equivalents before latin-1 encoding."""
+    return (
+        text.replace("\u2014", "-")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2022", "*")
+    )
+
+
 def _pdf_escape(text: str) -> str:
     """Escape characters for PDF literal strings and strip non-ASCII for Helvetica."""
-    ascii_text = text.encode("latin-1", errors="replace").decode("latin-1")
+    ascii_text = _normalize_pdf_text(text).encode("latin-1", errors="replace").decode("latin-1")
     return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _wrap_line(line: str, width: int = 82, subsequent_indent: str = "   ") -> List[str]:
+    """Wrap long metadata lines cleanly so text never overflows the 612pt page margin."""
+    normalized = _normalize_pdf_text(line)
+    if not normalized:
+        return [""]
+    if len(normalized) <= width:
+        return [normalized]
+    return textwrap.wrap(normalized, width=width, subsequent_indent=subsequent_indent) or [normalized]
 
 
 def _fmt(mapping: Dict[str, Any], key: str, fallback: str = "N/A") -> Any:
@@ -83,8 +106,14 @@ def generate_hazard_pdf(report: Dict[str, Any]) -> bytes:
     lines.append("7. STATUTORY ADVISORY NOTICE")
     lines.extend(textwrap.wrap(str(report.get("advisory_notice", "")), width=82))
 
+    # Wrap any long metadata/note lines to fit within the 612pt page width
+    wrapped_lines: List[str] = []
+    for raw_line in lines:
+        indent = "   " if raw_line.startswith("   ") else ""
+        wrapped_lines.extend(_wrap_line(raw_line, width=82, subsequent_indent=indent))
+
     # Paginate lines (max 48 lines per page)
-    pages_lines = [lines[i:i + 48] for i in range(0, len(lines), 48)] or [["Empty Report"]]
+    pages_lines = [wrapped_lines[i:i + 48] for i in range(0, len(wrapped_lines), 48)] or [["Empty Report"]]
 
     # Build PDF objects cleanly
     objects: List[bytes] = []
