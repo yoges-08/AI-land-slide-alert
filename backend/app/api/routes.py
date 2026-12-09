@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import ADVISORY_NOTICE, settings
@@ -520,6 +521,47 @@ async def stream_hazard_events(request: Request):
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
+_SECTOR_DISTRICT_ALIASES = {
+    "the nilgiris": "Nilgiris",
+    "north sikkim": "Mangan",
+    "west sikkim": "Gyalshing",
+    "east sikkim": "Gangtok",
+    "south sikkim": "Namchi",
+}
+
+
+def _resolve_db_district_id(loc: Dict[str, Any], db: Session) -> int:
+    """Resolve Sector- monitoring sites (id > 788) to their parent LGD District.id."""
+    loc_id = int(loc["id"])
+    if loc_id <= 788:
+        return loc_id
+
+    from backend.app.models.db_models import District, State
+
+    raw_dist = (loc.get("district") or "").strip()
+    dist_name = _SECTOR_DISTRICT_ALIASES.get(raw_dist.lower(), raw_dist)
+    state_name = (loc.get("state") or "").strip()
+
+    if dist_name:
+        q = db.query(District).join(State, District.state_id == State.id).filter(
+            func.lower(District.name) == dist_name.lower()
+        )
+        if state_name:
+            row = q.filter(func.lower(State.name) == state_name.lower()).first()
+            if row:
+                return int(row.id)
+        row = q.first()
+        if row:
+            return int(row.id)
+
+        # Fallback to cached LGD 1..788 list
+        for candidate in get_all_cached_locations():
+            if candidate["id"] <= 788 and (candidate.get("district") or "").lower() == dist_name.lower():
+                if not state_name or (candidate.get("state") or "").lower() == state_name.lower():
+                    return int(candidate["id"])
+    return loc_id
+
+
 @router.get("/history/{loc_id}")
 async def get_history(loc_id: int, db: Session = Depends(get_db)):
     loc = _find(loc_id)
@@ -527,11 +569,12 @@ async def get_history(loc_id: int, db: Session = Depends(get_db)):
 
     # Fetch stored weather history and nearby seismic events from DB
     from backend.app.services.weather_reconciliation import WeatherReconciliationService
-    asi_val = WeatherReconciliationService.compute_district_asi(loc_id, db)
+    db_district_id = _resolve_db_district_id(loc, db)
+    asi_val = WeatherReconciliationService.compute_district_asi(db_district_id, db)
 
     obs_rows = (
         db.query(WeatherObservation)
-        .filter(WeatherObservation.district_id == loc_id, WeatherObservation.is_forecast == False)
+        .filter(WeatherObservation.district_id == db_district_id, WeatherObservation.is_forecast == False)
         .order_by(WeatherObservation.observation_time.desc())
         .limit(14)
         .all()
