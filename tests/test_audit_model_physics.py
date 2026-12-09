@@ -250,6 +250,17 @@ def test_plan_evacuation_route_handles_none_district_and_metadata():
     assert "none" not in plan["target_shelter"]["id"].lower()
 
 
+# ---------------------------------------------------------------------------
+# Bug 8: _haversine_distance_km math domain error near antipodal coordinates
+# ---------------------------------------------------------------------------
+
+
+def test_haversine_distance_km_antipodal_rounding_does_not_raise():
+    dist = evacuation_service._haversine_distance_km(11.507, 22.981, -11.507, -157.019)
+    assert dist == pytest.approx(20015.09, abs=0.5)
+
+
+
 
 
 
