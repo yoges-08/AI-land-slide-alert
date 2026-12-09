@@ -1036,22 +1036,61 @@ async def _execute_gemini_tool_call(
     return {"error": f"Unknown tool '{name}'"}
 
 
-async def run_gemini_grounded_chat(
+async def _build_llm_grounding_context(
     message: str,
-    current_location: Optional[dict] = None,
-    history: Optional[List[dict]] = None,
-) -> Tuple[str, List[str], List[str], Optional[dict]]:
-    """Execute rapid grounded LLM generation via Google Gemini API with tool loop."""
-    api_key = settings.LLM_API_KEY
-    if not api_key:
-        return await execute_grounded_fallback(message, current_location, history)
-
+    current_location: Optional[dict],
+) -> Tuple[Optional[dict], str, List[str], List[str]]:
+    """Pre-fetch grounded telemetry for single-location, multi-region, ranking, or seismic queries."""
+    q = (message or "").lower()
     resolved_loc = resolve_location(message, current_location)
     sources: List[str] = ["LGD 788 Database"]
     tools_used: List[str] = ["resolve_location"]
-
-    # Pre-fetch live telemetry in parallel (<50ms) to supply direct ground-truth context
     live_ctx = ""
+
+    # 1. Seismic / earthquake queries
+    if any(k in q for k in ["earthquake", "seismic", "tremor", "magnitude", "richter"]):
+        tools_used.append("get_recent_earthquakes")
+        sources.append("USGS FDSN Real-Time Feed")
+        eqs = await tool_get_recent_earthquakes(min_magnitude=2.0, limit=5)
+        live_ctx += f"\n[RECENT EARTHQUAKES: {json.dumps(eqs)}]"
+
+    # 2. Multi-region weather comparison queries
+    if any(k in q for k in ["compare", " vs ", "versus"]) and any(
+        k in q for k in ["rain", "weather", "forecast", "temperature", "precipitation", "climate"]
+    ):
+        from backend.app.api.routes import get_all_cached_locations
+        locs = get_all_cached_locations()
+        split_parts = re.split(r"\bvs\.?\b|\bversus\b|\band\b", q, maxsplit=1)
+        loc_a = resolve_location(split_parts[0], current_location) if split_parts else resolved_loc
+        loc_b = resolve_location(split_parts[1], None) if len(split_parts) > 1 else None
+        if loc_a and loc_b and loc_a.get("id") == loc_b.get("id") and locs:
+            loc_b = next(
+                (l for l in locs if l.get("state") != loc_a.get("state") and l.get("coverage_tier") == "FULL_HAZARD_MONITORING"),
+                locs[0],
+            )
+        targets = [l for l in (loc_a, loc_b) if l]
+        tools_used.append("get_current_weather")
+        for target in targets:
+            t_coords = _extract_coords(target)
+            if t_coords is not None:
+                w_res = await tool_get_current_weather(
+                    t_coords[0], t_coords[1], f"{target.get('name', 'District')}, {target.get('state', '')}"
+                )
+                _record_weather_source(sources, w_res)
+                live_ctx += f"\n[WEATHER ({target.get('name')}, {target.get('state')}): {json.dumps(w_res)}]"
+        resolved_loc = loc_a or resolved_loc
+        return resolved_loc, live_ctx, sources, tools_used
+
+    # 3. Ranking queries across districts/states
+    if any(k in q for k in ["top 5", "top 10", "rank", "highest risk", "most prone", "compare", "worst", "vulnerable"]):
+        state_match = _resolve_state_name(q)
+        ranked = tool_rank_districts_by_risk(state=state_match, limit=5)
+        tools_used.append("rank_districts_by_risk")
+        sources.append("GSI Susceptibility Index")
+        live_ctx += f"\n[DISTRICT SUSCEPTIBILITY RANKING (state={state_match or 'ALL'}): {json.dumps(ranked)}]"
+        return resolved_loc, live_ctx, sources, tools_used
+
+    # 4. Standard single-location weather + forecast + hazard pre-fetch
     coords = _extract_coords(resolved_loc)
     if resolved_loc and coords is not None:
         lat, lon = coords
@@ -1079,6 +1118,21 @@ async def run_gemini_grounded_chat(
                 )
         except Exception as e:
             logger.debug("Fast telemetry pre-fetch skipped: %s", e)
+
+    return resolved_loc, live_ctx, sources, tools_used
+
+
+async def run_gemini_grounded_chat(
+    message: str,
+    current_location: Optional[dict] = None,
+    history: Optional[List[dict]] = None,
+) -> Tuple[str, List[str], List[str], Optional[dict]]:
+    """Execute rapid grounded LLM generation via Google Gemini API with tool loop."""
+    api_key = settings.LLM_API_KEY
+    if not api_key:
+        return await execute_grounded_fallback(message, current_location, history)
+
+    resolved_loc, live_ctx, sources, tools_used = await _build_llm_grounding_context(message, current_location)
 
     model = settings.LLM_MODEL or "gemini-1.5-flash"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -1173,26 +1227,7 @@ async def run_openai_grounded_chat(
     if not api_key:
         return await execute_grounded_fallback(message, current_location, history)
 
-    resolved_loc = resolve_location(message, current_location)
-    sources: List[str] = ["LGD 788 Database"]
-    tools_used: List[str] = ["resolve_location"]
-    live_ctx = ""
-    if resolved_loc:
-        lat = float(resolved_loc.get("latitude", 27.33))
-        lon = float(resolved_loc.get("longitude", 88.61))
-        w_res, f_res, haz_res = await asyncio.gather(
-            tool_get_current_weather(lat, lon, resolved_loc.get("name", "District")),
-            tool_get_weather_forecast(lat, lon, resolved_loc.get("name", "District"), days=5),
-            tool_get_hazard_assessment(resolved_loc),
-            return_exceptions=True,
-        )
-        if not isinstance(w_res, Exception) and w_res:
-            sources.append("Open-Meteo Live" if w_res.get("data_status") != "OFFLINE" else "Open-Meteo (Offline)")
-            live_ctx += f"\n[WEATHER: {json.dumps(w_res)}]"
-        if not isinstance(f_res, Exception) and f_res and f_res.get("forecast_days"):
-            live_ctx += f"\n[FORECAST_5D: {json.dumps(f_res['forecast_days'])}]"
-        if not isinstance(haz_res, Exception) and haz_res:
-            live_ctx += f"\n[HAZARD: {json.dumps(haz_res)}]"
+    resolved_loc, live_ctx, sources, tools_used = await _build_llm_grounding_context(message, current_location)
 
     msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
     for turn in (history or [])[-3:]:
