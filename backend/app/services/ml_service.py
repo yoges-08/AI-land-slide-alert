@@ -149,41 +149,70 @@ def compute_geotechnical_fos(features: Dict[str, Any], ml_hazard_index: float) -
       FoS = (c' + c_r + (gamma*z - gamma_w*h_w)*cos^2(theta)*tan(phi')) /
             (gamma*z*sin(theta)*cos(theta) + k_h*gamma*z*cos(theta))
     """
-    slope_deg = min(85.0, max(0.0, _opt_float(features, "slope", 15.0)))
-    theta = math.radians(slope_deg)
-    rain_24h = max(0.0, _opt_float(features, "rainfall_24h", 0.0))
-    rain_7d = max(0.0, _opt_float(features, "rainfall_7d_cumulative", 0.0))
-    veg = _opt_float(features, "vegetation_index", 0.5)
-    geo = str(features.get("geology", "") or "").lower()
+    slope_raw = _opt_float(features, "slope", 15.0)
+    ml_idx = float(ml_hazard_index)
+    rain_24h_raw = _opt_float(features, "rainfall_24h", 0.0)
+    rain_7d_raw = _opt_float(features, "rainfall_7d_cumulative", 0.0)
+    veg_raw = _opt_float(features, "vegetation_index", 0.5)
+    for name, val in (
+        ("slope", slope_raw),
+        ("ml_hazard_index", ml_idx),
+        ("rainfall_24h", rain_24h_raw),
+        ("rainfall_7d_cumulative", rain_7d_raw),
+        ("vegetation_index", veg_raw),
+    ):
+        if not math.isfinite(val):
+            raise ValueError(f"Non-finite input '{name}' in compute_geotechnical_fos: {val!r}")
 
-    # Geotechnical parameters (kPa, kN/m^3, degrees)
-    gamma = 18.5
-    gamma_w = 9.81
-    z = 2.5
-    c_eff = 4.5 if ("shale" in geo or "phyllite" in geo or "siwalik" in geo) else 8.0
-    phi_deg = 29.0 if ("shale" in geo or "phyllite" in geo) else 33.0
-    c_root = max(0.0, min(6.0, veg * 6.0))
+    rain_24h = max(0.0, rain_24h_raw)
+    rain_7d = max(0.0, rain_7d_raw)
+    veg = veg_raw
+    geo = str(features.get("geology", "") or "").lower()
 
     # Saturation height ratio h_w / z driven by 24h & 7d rainfall
     sat_ratio = min(1.0, (rain_24h / 180.0) * 0.65 + (rain_7d / 450.0) * 0.35)
-    h_w = z * sat_ratio
 
-    # Pseudo-static seismic coefficient k_h from IS 1893 zone or state belt
-    seismic_zone = int(features.get("is_1893_seismic_zone") or 4)
-    pga = {2: 0.10, 3: 0.16, 4: 0.24, 5: 0.36}.get(seismic_zone, 0.20)
-    k_h = 0.5 * pga * 0.35  # Operational pseudo-static fraction
+    if slope_raw <= 0.0:
+        # Flat or non-sloping terrain has no downslope gravitational shear plane.
+        slope_deg = 0.0
+        fos = 5.0
+    elif slope_raw >= 90.0:
+        # Vertical/overhanging cliff exceeds infinite-slope assumptions (cos(90)=0); mark unstable.
+        slope_deg = 90.0
+        fos = 0.15
+    else:
+        slope_deg = min(85.0, slope_raw)
+        theta = math.radians(slope_deg)
 
-    cos_t = math.cos(theta)
-    sin_t = math.sin(theta)
-    normal_eff = max(0.0, (gamma * z - gamma_w * h_w)) * (cos_t ** 2)
-    resisting = c_eff + c_root + normal_eff * math.tan(math.radians(phi_deg))
-    driving = max(0.01, gamma * z * sin_t * cos_t + k_h * gamma * z * cos_t)
-    fos = round(min(5.0, max(0.15, resisting / driving)), 3)
+        # Geotechnical parameters (kPa, kN/m^3, degrees)
+        gamma = 18.5
+        gamma_w = 9.81
+        z = 2.5
+        c_eff = 4.5 if ("shale" in geo or "phyllite" in geo or "siwalik" in geo) else 8.0
+        phi_deg = 29.0 if ("shale" in geo or "phyllite" in geo) else 33.0
+        c_root = max(0.0, min(6.0, veg * 6.0))
+
+        h_w = z * sat_ratio
+
+        # Pseudo-static seismic coefficient k_h from IS 1893 zone or state belt
+        seismic_zone = _opt_int(features, "is_1893_seismic_zone", 4)
+        pga = {2: 0.10, 3: 0.16, 4: 0.24, 5: 0.36}.get(seismic_zone, 0.20)
+        k_h = 0.5 * pga * 0.35  # Operational pseudo-static fraction
+
+        cos_t = math.cos(theta)
+        sin_t = math.sin(theta)
+        normal_eff = max(0.0, (gamma * z - gamma_w * h_w)) * (cos_t ** 2)
+        resisting = c_eff + c_root + normal_eff * math.tan(math.radians(phi_deg))
+        driving = gamma * z * sin_t * cos_t + k_h * gamma * z * cos_t
+        if driving <= 1e-9:
+            fos = 5.0
+        else:
+            fos = round(min(5.0, max(0.15, resisting / driving)), 3)
 
     susceptibility_score = round(min(1.0, max(0.0, (slope_deg - 5.0) / 40.0)), 3)
     trigger_score = round(min(1.0, max(0.0, sat_ratio)), 3)
     phys_index = min(1.0, max(0.0, 1.0 - (fos / 1.5)))
-    uncertainty = round(abs(phys_index - float(ml_hazard_index)), 4)
+    uncertainty = round(abs(phys_index - ml_idx), 4)
 
     return {
         "factor_of_safety": fos,
