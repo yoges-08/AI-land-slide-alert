@@ -4,6 +4,8 @@ Supports both real Twilio SMS gateway delivery and offline/demo simulation mode.
 Subscribers are stored in the database (``subscribers`` table). The log of recent
 dispatched alerts is a small in-memory circular buffer.
 """
+import itertools
+import threading
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any
@@ -13,6 +15,8 @@ from backend.app.core.database import SessionLocal
 from backend.app.models.db_models import Subscriber
 
 # In-memory Circular Notification Log (Max 50 items)
+_LOG_LOCK = threading.Lock()
+_LOG_SEQ = itertools.count(1)
 _NOTIFICATION_LOG: List[Dict[str, Any]] = [
     {
         "id": "notif-init-1",
@@ -77,7 +81,8 @@ def _subscriber_to_dict(sub: Subscriber) -> Dict[str, Any]:
 
 def get_notification_log(limit: int = 50, masked: bool = False) -> List[Dict[str, Any]]:
     """Returns the most recent dispatched notifications (optionally with phone numbers masked)."""
-    entries = list(reversed(_NOTIFICATION_LOG))[:limit]
+    with _LOG_LOCK:
+        entries = list(reversed(_NOTIFICATION_LOG))[:limit]
     if not masked:
         return entries
     return [{**e, "phone_number": mask_phone(e.get("phone_number"))} for e in entries]
@@ -156,7 +161,7 @@ def send_sms_alert(
     )
 
     log_entry = {
-        "id": f"notif-{int(time.time() * 1000)}",
+        "id": f"notif-{int(time.time() * 1000)}-{next(_LOG_SEQ)}",
         "phone_number": phone_number,
         "district": district_name,
         "risk_level": risk_level,
@@ -222,6 +227,7 @@ def broadcast_critical_alert(district_name: str, risk_score: int, risk_level: st
 
 
 def _append_to_log(entry: Dict[str, Any]):
-    _NOTIFICATION_LOG.append(entry)
-    if len(_NOTIFICATION_LOG) > 50:
-        _NOTIFICATION_LOG.pop(0)
+    with _LOG_LOCK:
+        _NOTIFICATION_LOG.append(entry)
+        if len(_NOTIFICATION_LOG) > 50:
+            _NOTIFICATION_LOG.pop(0)
