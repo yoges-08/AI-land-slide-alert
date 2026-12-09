@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from backend.app.core.config import settings
-from backend.app.core.freshness import no_data, utcnow
+from backend.app.core.freshness import freshness_tier, no_data, utcnow
 from backend.app.core.mode import is_demo
 
 logger = logging.getLogger(__name__)
@@ -561,13 +561,40 @@ async def get_satellite_observation(location: dict) -> Dict[str, Any]:
 
         primary_source = " + ".join(source_parts)
 
+        tier_order = {"FRESH": 0, "RECENT": 1, "AGING": 2, "STALE": 3}
+        computed_tiers: list[str] = []
+        for cadence_key, ts_str in (
+            ("resourcesat_liss", (bhoonidhi or {}).get("acquisition_date")),
+            ("sentinel2", (sentinel2 or {}).get("observed_at")),
+            ("sentinel1", (sentinel1 or {}).get("observed_at")),
+        ):
+            if isinstance(ts_str, str) and ts_str.strip():
+                try:
+                    obs_dt = datetime.fromisoformat(ts_str.strip().replace("Z", "+00:00"))
+                    tier_val = freshness_tier(cadence_key, obs_dt)
+                    if tier_val in tier_order:
+                        computed_tiers.append(tier_val)
+                except ValueError:
+                    pass
+
+        sat_status = (
+            min(computed_tiers, key=lambda t: tier_order[t])
+            if computed_tiers
+            else "RECENT"
+        )
+        observed_at_val = (
+            (bhoonidhi or {}).get("acquisition_date")
+            or (sentinel2 or sentinel1 or {}).get("observed_at")
+            or utcnow().isoformat()
+        )
+
         result = {
             "data_status": {
-                "status": "FRESH" if (bhoonidhi or sentinel2 or sentinel1) else "RECENT",
+                "status": sat_status,
                 "source": "isro_bhoonidhi" if bhoonidhi else ("copernicus_sentinel" if (sentinel2 or sentinel1) else "nasa_firms"),
-                "observed_at": (bhoonidhi or {}).get("acquisition_date") or (sentinel2 or sentinel1 or {}).get("observed_at") or utcnow().isoformat(),
+                "observed_at": observed_at_val,
             },
-            "status": "FRESH" if (bhoonidhi or sentinel2 or sentinel1) else "RECENT",
+            "status": sat_status,
             "source": primary_source,
             "snow_cover_pct": (sentinel1 or {}).get("snow_cover_pct"),
             "snowmelt_rate": (sentinel1 or {}).get("snowmelt_rate"),
@@ -577,7 +604,7 @@ async def get_satellite_observation(location: dict) -> Dict[str, Any]:
             "flood_extent_flag": (sentinel1 or {}).get("flood_extent_flag"),
             "fire_detected": fire,
             "bhoonidhi_scene": bhoonidhi,
-            "last_updated": (bhoonidhi or {}).get("acquisition_date") or (sentinel2 or sentinel1 or {}).get("observed_at") or utcnow().isoformat(),
+            "last_updated": observed_at_val,
             "pending_sources": PENDING_INDEX_LAYERS,
         }
         _SAT_CACHE[cache_key] = (now_ts, result)

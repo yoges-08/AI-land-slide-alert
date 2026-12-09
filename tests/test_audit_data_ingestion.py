@@ -647,3 +647,33 @@ async def test_satellite_primary_source_not_mislabeled(monkeypatch):
     assert "Copernicus" not in res_bhoonidhi["source"]
     assert "ISRO Bhoonidhi" in res_bhoonidhi["source"]
     ss._SAT_CACHE.clear()
+
+
+@pytest.mark.asyncio
+async def test_satellite_observation_computes_freshness_tier_instead_of_hardcoding_fresh(monkeypatch):
+    """A 45-day-old Sentinel-2 scene must be marked STALE via freshness_tier, not hardcoded FRESH."""
+    from backend.app.services import satellite_service as ss
+
+    ss._SAT_CACHE.clear()
+    stale_time = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+
+    async def none_async(*args, **kwargs):
+        return None
+
+    async def stale_s2(*args, **kwargs):
+        return {
+            "vegetation_index": 0.42,
+            "bare_soil_pct": 12.0,
+            "source": "Copernicus Sentinel-2 L2A",
+            "observed_at": stale_time,
+        }
+
+    monkeypatch.setattr(ss, "_fetch_sentinel2_indices", stale_s2)
+    monkeypatch.setattr(ss, "_fetch_sentinel1_sar", none_async)
+    monkeypatch.setattr(ss, "_fetch_bhoonidhi_scenes", none_async)
+    monkeypatch.setattr(ss, "_fetch_nasa_firms_fire", none_async)
+
+    res = await ss.get_satellite_observation({"latitude": 27.33, "longitude": 88.63})
+    assert res["status"] == "STALE"
+    assert res["data_status"]["status"] == "STALE"
+    ss._SAT_CACHE.clear()
