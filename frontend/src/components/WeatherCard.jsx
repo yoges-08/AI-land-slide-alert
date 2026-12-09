@@ -59,7 +59,7 @@ export default function WeatherCard({ weather, locationName = 'Gangtok, Sikkim',
             <span>{locationName}</span>
           </div>
           <div className="mt-1">
-            <DataSourceTag source={weather.source || 'Open-Meteo'} isSample={weather.is_sample_data} />
+            <DataSourceTag source={weather.source || 'Open-Meteo'} status={weather.status} isSample={weather.is_sample_data} />
           </div>
         </div>
       </div>
@@ -83,15 +83,17 @@ export default function WeatherCard({ weather, locationName = 'Gangtok, Sikkim',
         </div>
       </div>
 
-      <div className="mt-2 text-right">
-        <button
-          onClick={onViewForecast}
-          className="text-[11px] font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center space-x-1 transition-colors"
-        >
-          <span>View Forecast</span>
-          <ArrowRight className="w-3 h-3" />
-        </button>
-      </div>
+      {onViewForecast && (
+        <div className="mt-2 text-right">
+          <button
+            onClick={onViewForecast}
+            className="text-[11px] font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center space-x-1 transition-colors"
+          >
+            <span>View Forecast</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
