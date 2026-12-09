@@ -366,3 +366,59 @@ def test_parse_open_meteo_response_uses_ist_fallback_when_current_time_missing(m
     }
     parsed = ws.parse_open_meteo_response(payload, 27.3389, 88.6065)
     assert parsed["observed"]["rainfall_24h"] == pytest.approx(60.0)
+
+
+@pytest.mark.asyncio
+async def test_open_meteo_source_respects_offline_cooldown_and_normalizes_district_and_ist_dates(monkeypatch):
+    """OpenMeteoSource must not bypass fetch_live_weather 429/OFFLINE, must default district_id=266, and must convert IST daily forecast dates to UTC."""
+    import httpx
+    from backend.app.ingestion.base import RateLimitExceededError
+    from backend.app.ingestion.sources.weather.open_meteo import OpenMeteoSource
+    from backend.app.services import weather_service as ws
+
+    async def mock_offline_429(lat, lon):
+        return ws.unavailable(lat, lon, "HTTP 429 (Rate-limited, retry after 60s)")
+
+    http_calls = 0
+
+    async def fail_if_called(*args, **kwargs):
+        nonlocal http_calls
+        http_calls += 1
+        raise AssertionError("OpenMeteoSource bypassed fetch_live_weather OFFLINE/429 cooldown")
+
+    monkeypatch.setattr(ws, "fetch_live_weather", mock_offline_429)
+    monkeypatch.setattr(httpx.AsyncClient, "get", fail_if_called)
+
+    src = OpenMeteoSource()
+    with pytest.raises(RateLimitExceededError):
+        await src.fetch(latitude=27.3389, longitude=88.6065, district_id=266)
+    assert http_calls == 0
+
+    # Normalize raw Open-Meteo payload without _meta.district_id -> must default to 266 and convert IST date to UTC
+    raw_payload = {
+        "latitude": 27.3389,
+        "longitude": 88.6065,
+        "current": {
+            "time": "2026-09-20T12:00",
+            "temperature_2m": 20.0,
+            "relative_humidity_2m": 80,
+            "precipitation": 1.0,
+            "weather_code": 61,
+            "wind_speed_10m": 5.0,
+        },
+        "hourly": {"time": ["2026-09-20T12:00"], "precipitation": [1.0]},
+        "daily": {
+            "time": ["2026-09-20", "2026-09-21"],
+            "precipitation_sum": [10.0, 25.0],
+            "weather_code": [61, 63],
+            "temperature_2m_max": [22.0, 23.0],
+            "temperature_2m_min": [15.0, 16.0],
+        },
+    }
+    records = src.normalize(raw_payload)
+    assert records[0]["district_id"] == 266
+    forecast_recs = [r for r in records if r["is_forecast"]]
+    assert len(forecast_recs) == 1
+    assert forecast_recs[0]["district_id"] == 266
+    # 2026-09-21T00:00:00+05:30 == 2026-09-20T18:30:00+00:00
+    assert forecast_recs[0]["observation_time"] == datetime(2026, 9, 20, 18, 30, 0, tzinfo=timezone.utc)
