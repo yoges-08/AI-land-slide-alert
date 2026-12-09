@@ -433,10 +433,12 @@ async def _fetch_bhoonidhi_token() -> Optional[str]:
         if resp.status_code == 200:
             data = resp.json()
             token = data.get("access_token") or data.get("token")
-            expires_in = data.get("expires_in", 3600)
+            expires_in = _finite_float(data.get("expires_in"))
+            if expires_in is None or expires_in <= 0:
+                expires_in = 3600.0
             if token:
                 _BHOONIDHI_TOKEN = token
-                _BHOONIDHI_TOKEN_EXPIRY = now + float(expires_in) - 60.0
+                _BHOONIDHI_TOKEN_EXPIRY = now + max(60.0, expires_in - 60.0)
                 return token
         logger.debug("Bhoonidhi token endpoint returned HTTP %d", resp.status_code)
     except Exception as exc:

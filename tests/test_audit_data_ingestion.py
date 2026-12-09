@@ -580,3 +580,30 @@ async def test_nasa_firms_fire_validates_csv_header_instead_of_error_text(monkey
     assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is None  # multi-line HTML error
     assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is False  # header only
     assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is True  # header + fire row
+
+
+@pytest.mark.asyncio
+async def test_bhoonidhi_token_handles_null_expires_in(monkeypatch):
+    """_fetch_bhoonidhi_token must handle expires_in: null without raising TypeError."""
+    import httpx
+    from backend.app.services import satellite_service as ss
+
+    monkeypatch.setattr(ss.settings, "BHOONIDHI_API_KEY", "")
+    monkeypatch.setattr(ss.settings, "BHOONIDHI_USER_ID", "user")
+    monkeypatch.setattr(ss.settings, "BHOONIDHI_PASSWORD", "pass")
+    monkeypatch.setattr(ss, "_BHOONIDHI_TOKEN", None)
+    monkeypatch.setattr(ss, "_BHOONIDHI_TOKEN_EXPIRY", 0.0)
+
+    class DummyResp:
+        status_code = 200
+
+        def json(self):
+            return {"access_token": "bhoonidhi_jwt", "expires_in": None}
+
+    async def fake_post(self, url, **kwargs):
+        return DummyResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    token = await ss._fetch_bhoonidhi_token()
+    assert token == "bhoonidhi_jwt"
+    assert ss._BHOONIDHI_TOKEN_EXPIRY > 0.0
