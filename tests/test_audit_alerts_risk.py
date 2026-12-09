@@ -127,3 +127,33 @@ def test_memory_alerts_dedupe_and_escalate_within_cooldown():
     finally:
         alert_service.reset_alerts()
 
+
+def test_db_alert_after_cooldown_deactivates_superseded_active_alert():
+    """Creating a new DB alert after cooldown expires must deactivate the prior unexpired alert."""
+    from backend.app.core.database import SessionLocal
+    from backend.app.models.db_models import Alert
+
+    alert_service.reset_alerts()
+    try:
+        a1 = alert_service.create_alert(
+            266, "Gangtok", "Sikkim", "Landslide", "ADVISORY", "Advisory 1", "Initial rain"
+        )
+        # Simulate 5 hours elapsed: cooldown expired, but alert itself has not expired yet
+        now = datetime.now(timezone.utc)
+        with SessionLocal() as db:
+            row = db.query(Alert).filter(Alert.id == a1["id"]).first()
+            row.cooldown_until = now - timedelta(hours=1)
+            row.expires_at = now + timedelta(hours=7)
+            db.commit()
+
+        a2 = alert_service.create_alert(
+            266, "Gangtok", "Sikkim", "Landslide", "ADVISORY", "Advisory 2", "Continued rain"
+        )
+        assert a2["id"] != a1["id"]
+        active = alert_service.get_recent_alerts(limit=10)
+        assert len(active) == 1
+        assert active[0]["id"] == a2["id"]
+    finally:
+        alert_service.reset_alerts()
+
+

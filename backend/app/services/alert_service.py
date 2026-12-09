@@ -165,6 +165,7 @@ def create_alert(
                         Alert.district_id == location_id,
                         Alert.hazard_type == hazard_clean,
                         Alert.is_active == True,
+                        Alert.expires_at > now,
                         Alert.cooldown_until > now,
                     )
                     .order_by(Alert.issued_at.desc())
@@ -175,8 +176,13 @@ def create_alert(
                     new_rank = SEVERITY_RANK.get(sev_upper, 1)
                     if new_rank <= existing_rank:
                         return _db_row_to_dict(active_existing, dist)
-                    # Escalation: expire old alert and issue escalated alert
-                    active_existing.is_active = False
+
+                # Deactivate any prior active alerts for this district & hazard (escalation or post-cooldown)
+                db.query(Alert).filter(
+                    Alert.district_id == location_id,
+                    Alert.hazard_type == hazard_clean,
+                    Alert.is_active == True,
+                ).update({"is_active": False}, synchronize_session=False)
 
                 row = Alert(
                     district_id=location_id,
