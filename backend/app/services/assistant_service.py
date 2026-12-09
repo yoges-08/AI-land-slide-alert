@@ -976,12 +976,72 @@ CRITICAL OPERATIONAL RULES:
 """
 
 
+def _record_weather_source(sources: List[str], weather_res: dict) -> None:
+    if weather_res.get("data_status") != "OFFLINE":
+        sources.append("Open-Meteo Live API")
+    else:
+        sources.append("Open-Meteo (Offline)")
+
+
+def _record_hazard_sources(sources: List[str], haz_res: dict) -> None:
+    if haz_res.get("weather_status") != "OFFLINE":
+        sources.append("Open-Meteo Live API")
+    if haz_res.get("hazard_status") == "LIVE_MODEL":
+        sources.append("XGBoost Hazard Model")
+    if haz_res.get("satellite_status") in ("FRESH", "RECENT"):
+        sat_src = (haz_res.get("satellite_observations") or {}).get("satellite_source")
+        sources.append(sat_src or "Copernicus / NASA FIRMS")
+
+
+async def _execute_gemini_tool_call(
+    name: str,
+    args: Dict[str, Any],
+    current_location: Optional[dict],
+    sources: List[str],
+    tools_used: List[str],
+) -> Any:
+    """Execute one Gemini functionCall safely and track real tools/sources used."""
+    tools_used.append(name)
+    if name == "resolve_location":
+        return resolve_location(str(args.get("query") or ""), current_location)
+    if name == "get_current_weather":
+        res = await tool_get_current_weather(
+            float(args["latitude"]),
+            float(args["longitude"]),
+            str(args.get("location_name") or "Location"),
+        )
+        _record_weather_source(sources, res)
+        return res
+    if name == "get_weather_forecast":
+        return await tool_get_weather_forecast(
+            float(args["latitude"]),
+            float(args["longitude"]),
+            str(args.get("location_name") or "Location"),
+            days=int(args.get("days") or 5),
+        )
+    if name == "get_hazard_assessment":
+        target = resolve_location(str(args.get("query_location") or ""), current_location)
+        res = await tool_get_hazard_assessment(target)
+        _record_hazard_sources(sources, res)
+        return res
+    if name == "get_recent_earthquakes":
+        sources.append("USGS FDSN Real-Time Feed")
+        return await tool_get_recent_earthquakes(min_magnitude=float(args.get("min_magnitude") or 2.5))
+    if name == "rank_districts_by_risk":
+        sources.append("GSI Susceptibility Index")
+        return tool_rank_districts_by_risk(state=args.get("state"), limit=int(args.get("limit") or 5))
+    if name == "get_safety_guidelines":
+        sources.append("NDMA / IMD Safety Protocols")
+        return tool_get_safety_guidelines(str(args.get("hazard_type") or "general"))
+    return {"error": f"Unknown tool '{name}'"}
+
+
 async def run_gemini_grounded_chat(
     message: str,
     current_location: Optional[dict] = None,
     history: Optional[List[dict]] = None,
 ) -> Tuple[str, List[str], List[str], Optional[dict]]:
-    """Execute rapid grounded LLM generation via Google Gemini API with pre-injected telemetry."""
+    """Execute rapid grounded LLM generation via Google Gemini API with tool loop."""
     api_key = settings.LLM_API_KEY
     if not api_key:
         return await execute_grounded_fallback(message, current_location, history)
@@ -990,11 +1050,11 @@ async def run_gemini_grounded_chat(
     sources: List[str] = ["LGD 788 Database"]
     tools_used: List[str] = ["resolve_location"]
 
-    # Pre-fetch live telemetry in parallel (<50ms) to supply direct ground-truth context in a single fast turn
+    # Pre-fetch live telemetry in parallel (<50ms) to supply direct ground-truth context
     live_ctx = ""
-    if resolved_loc:
-        lat = float(resolved_loc.get("latitude", 27.33))
-        lon = float(resolved_loc.get("longitude", 88.61))
+    coords = _extract_coords(resolved_loc)
+    if resolved_loc and coords is not None:
+        lat, lon = coords
         try:
             w_task = tool_get_current_weather(lat, lon, resolved_loc.get("name", "District"))
             f_task = tool_get_weather_forecast(lat, lon, resolved_loc.get("name", "District"), days=5)
@@ -1002,7 +1062,7 @@ async def run_gemini_grounded_chat(
             w_res, f_res, haz_res = await asyncio.gather(w_task, f_task, haz_task, return_exceptions=True)
 
             if not isinstance(w_res, Exception) and w_res:
-                sources.append("Open-Meteo Reconciled Live Feed")
+                _record_weather_source(sources, w_res)
                 live_ctx += (
                     f"\n[LIVE WEATHER TELEMETRY: Temp: {w_res.get('temperature_c')}°C, "
                     f"Rain 24h: {w_res.get('rainfall_24h_mm')} mm, Rain 1h: {w_res.get('rainfall_1h_mm')} mm, "
@@ -1011,7 +1071,7 @@ async def run_gemini_grounded_chat(
             if not isinstance(f_res, Exception) and f_res and f_res.get("forecast_days"):
                 live_ctx += f"\n[FORECAST 5D: {json.dumps(f_res['forecast_days'])}]"
             if not isinstance(haz_res, Exception) and haz_res:
-                sources.extend(["XGBoost Hazard Model", "Copernicus Sentinel-2", "NASA FIRMS"])
+                _record_hazard_sources(sources, haz_res)
                 live_ctx += (
                     f"\n[LIVE HAZARD STATUS: Landslide Index: {haz_res.get('hazard_index')}, "
                     f"Risk Category: {haz_res.get('risk_category')}, Flood Risk: {haz_res.get('flood_risk_category')}, "
@@ -1040,28 +1100,58 @@ async def run_gemini_grounded_chat(
     
     contents.append({"role": "user", "parts": [{"text": context_prefix + message}]})
 
-    payload = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": contents,
-        "tools": [{"functionDeclarations": GEMINI_TOOLS_SCHEMA}],
-        "generationConfig": {
-            "temperature": 0.15,
-            "maxOutputTokens": 800,
-        }
-    }
-
     try:
-        # Strict 5.5s timeout prevents long hangs and guarantees rapid responses
+        # Strict timeout per turn with up to 3 tool-calling round-trips
         async with httpx.AsyncClient(timeout=5.5) as client:
-            resp = await client.post(url, json=payload, headers=gemini_headers)
-            if resp.status_code == 200:
+            for _ in range(3):
+                payload = {
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "contents": contents,
+                    "tools": [{"functionDeclarations": GEMINI_TOOLS_SCHEMA}],
+                    "generationConfig": {
+                        "temperature": 0.15,
+                        "maxOutputTokens": 800,
+                    },
+                }
+                resp = await client.post(url, json=payload, headers=gemini_headers)
+                if resp.status_code != 200:
+                    break
                 data = resp.json()
                 candidates = data.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts and "text" in parts[0]:
-                        tools_used.append("gemini_direct_grounded_synthesis")
-                        return parts[0]["text"], sources, tools_used, resolved_loc
+                if not candidates:
+                    break
+                content = candidates[0].get("content", {})
+                parts = content.get("parts", [])
+                if not parts:
+                    break
+
+                function_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+                if function_calls:
+                    contents.append({"role": content.get("role", "model"), "parts": parts})
+                    fn_response_parts = []
+                    for fc in function_calls:
+                        fn_name = fc.get("name", "")
+                        fn_args = fc.get("args") or {}
+                        try:
+                            fn_result = await _execute_gemini_tool_call(
+                                fn_name, fn_args, current_location, sources, tools_used
+                            )
+                        except Exception as tool_ex:
+                            fn_result = {"error": str(tool_ex)}
+                        fn_response_parts.append({
+                            "functionResponse": {
+                                "name": fn_name,
+                                "response": {"result": fn_result},
+                            }
+                        })
+                    contents.append({"role": "user", "parts": fn_response_parts})
+                    continue
+
+                text_parts = [p["text"] for p in parts if "text" in p and not p.get("thought")]
+                if text_parts:
+                    tools_used.append("gemini_direct_grounded_synthesis")
+                    return "".join(text_parts), sources, tools_used, resolved_loc
+                break
     except Exception as ex:
         logger.debug("Gemini speed fast-path fallback triggered: %s", ex)
 
