@@ -14,6 +14,7 @@ import {
   Check
 } from 'lucide-react';
 import { runSimulateWhatIf } from '../services/api';
+import { getSimulationGaugeColor, getSimulationRiskMessage } from '../utils/hazardHelpers';
 
 const PRESETS = [
   {
@@ -82,7 +83,7 @@ export default function SimulationModal({ location, isOpen, onClose }) {
   // All hooks must run unconditionally on every render (Rules of Hooks)
   const [rainfall, setRainfall] = useState(80);
   const [soilMoisture, setSoilMoisture] = useState(55);
-  const [slope, setSlope] = useState(Number(location?.slope) || 30);
+  const [slope, setSlope] = useState(location?.slope != null ? Number(location.slope) : 30);
   const [earthquake, setEarthquake] = useState(0.0);
   const [vegetation, setVegetation] = useState(
     location?.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50
@@ -94,15 +95,22 @@ export default function SimulationModal({ location, isOpen, onClose }) {
   const [simResult, setSimResult] = useState(null);
   const [savedScenarios, setSavedScenarios] = useState([]);
   const debounceTimerRef = useRef(null);
+  const simReqRef = useRef(0);
 
-  // Sync location-dependent defaults whenever selected location changes or modal opens
+  // Reset location-dependent defaults and clear stale preset whenever selected location changes
   useEffect(() => {
-    if (!location || selectedPreset) return;
-    setSlope(Number(location.slope) || 30);
+    if (!location) return;
+    setSelectedPreset('');
+    setSimResult(null);
+    setRainfall(80);
+    setSoilMoisture(55);
+    setSlope(location.slope != null ? Number(location.slope) : 30);
+    setEarthquake(0.0);
     setVegetation(
       location.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50
     );
-  }, [location?.id, isOpen]);
+    setDuration(24);
+  }, [location?.id]);
 
   // Apply preset handler
   const handleApplyPreset = (presetName) => {
@@ -125,7 +133,9 @@ export default function SimulationModal({ location, isOpen, onClose }) {
       clearTimeout(debounceTimerRef.current);
     }
 
+    let cancelled = false;
     debounceTimerRef.current = setTimeout(async () => {
+      const reqId = ++simReqRef.current;
       setLoading(true);
       const payload = {
         rainfall_intensity: Number(rainfall),
@@ -138,13 +148,18 @@ export default function SimulationModal({ location, isOpen, onClose }) {
       };
 
       const res = await runSimulateWhatIf(payload);
-      if (res) {
-        setSimResult(res);
+      if (!cancelled && simReqRef.current === reqId) {
+        if (res) {
+          setSimResult(res);
+        }
+        setLoading(false);
       }
-      setLoading(false);
     }, 250);
 
-    return () => clearTimeout(debounceTimerRef.current);
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimerRef.current);
+    };
   }, [isOpen, rainfall, soilMoisture, slope, earthquake, vegetation, duration, location?.id]);
 
   if (!isOpen || !location) return null;
@@ -152,15 +167,7 @@ export default function SimulationModal({ location, isOpen, onClose }) {
   const riskProb = simResult ? Math.round(simResult.probability * 100) : 50;
   const riskLevel = simResult ? simResult.risk_level : 'Moderate';
 
-  // Risk Gauge Color
-  const getGaugeColor = (prob) => {
-    if (prob >= 80) return '#ef4444'; // Red
-    if (prob >= 60) return '#f97316'; // Orange
-    if (prob >= 40) return '#eab308'; // Yellow
-    return '#10b981'; // Green
-  };
-
-  const gaugeColor = getGaugeColor(riskProb);
+  const gaugeColor = getSimulationGaugeColor(riskProb);
 
   // Save current scenario for side-by-side comparison
   const handleSaveScenario = () => {
@@ -314,13 +321,7 @@ export default function SimulationModal({ location, isOpen, onClose }) {
               </div>
 
               <p className="text-xs text-slate-300 leading-relaxed">
-                {riskProb >= 80
-                  ? '⚠️ Critical destabilization threshold reached. Immediate slope failure and debris flow imminent under these meteorological conditions.'
-                  : riskProb >= 60
-                  ? '⚡ High risk of localized slope failure and road blockage. Geotechnical pore pressures exceeding shear threshold.'
-                  : riskProb >= 40
-                  ? '⚠️ Moderate vulnerability. Monitored rainfall infiltration approaching critical saturation limit.'
-                  : '✅ Stable slope configuration. Soil retention capacity adequate under current simulated loads.'}
+                {getSimulationRiskMessage(riskProb)}
               </p>
 
               {/* Action Buttons */}
@@ -335,10 +336,10 @@ export default function SimulationModal({ location, isOpen, onClose }) {
                 <button
                   onClick={() => {
                     setRainfall(80);
-                    setSoilMoisture(50);
-                    setSlope(Number(location.slope) || 30);
+                    setSoilMoisture(55);
+                    setSlope(location.slope != null ? Number(location.slope) : 30);
                     setEarthquake(0.0);
-                    setVegetation(50);
+                    setVegetation(location.vegetation_index != null ? Math.round(location.vegetation_index * 100) : 50);
                     setDuration(24);
                     setSelectedPreset('');
                   }}
@@ -361,7 +362,7 @@ export default function SimulationModal({ location, isOpen, onClose }) {
                   <div key={sc.id} className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs text-xs space-y-1">
                     <div className="flex justify-between items-center font-bold">
                       <span className="truncate text-slate-800">{sc.name}</span>
-                      <span style={{ color: getGaugeColor(sc.prob) }}>{sc.prob}%</span>
+                      <span style={{ color: getSimulationGaugeColor(sc.prob) }}>{sc.prob}%</span>
                     </div>
                     <div className="text-[10px] text-slate-500 space-y-0.5">
                       <div>Rain: {sc.rainfall}mm ({sc.duration}h) • Slope: {sc.slope}°</div>

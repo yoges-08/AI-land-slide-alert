@@ -1,7 +1,8 @@
-"""AI-Powered Evacuation Route Planner & Safe Shelter Locator.
+"""Evacuation Route Planner & Safe Shelter Locator.
 
-Computes multi-hazard avoidance corridors, finds nearest NDRF bases and safe shelters,
-and produces primary and alternative evacuation GeoJSON polylines.
+Computes advisory avoidance corridors, finds nearest safe shelters from the
+reference dataset (or estimated local assembly placeholders when none are
+within 35 km), and produces primary and alternative [lat, lon] polylines.
 """
 import json
 import math
@@ -34,21 +35,24 @@ def _haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -
     a = (math.sin(dlat / 2.0) ** 2 +
          math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) *
          math.sin(dlon / 2.0) ** 2)
+    a = min(1.0, max(0.0, a))
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return round(R * c, 2)
 
 
 def plan_evacuation_route(location: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Plans safest evacuation corridors from danger zone to nearest designated shelter.
-    Ensures local safe assembly bases and NDRF staging points exist for every district.
+    Plans advisory evacuation corridors from a zone to the nearest shelter.
+    Falls back to estimated local assembly placeholders when no dataset shelter is within 35 km.
     """
     shelters = _load_shelters()
-    orig_lat = float(location.get("latitude", 27.33))
-    orig_lon = float(location.get("longitude", 88.61))
-    loc_name = location.get("name", "Target Sector")
-    loc_district = location.get("district", loc_name)
-    loc_state = location.get("state", "India")
+    raw_lat = location.get("latitude")
+    raw_lon = location.get("longitude")
+    orig_lat = float(raw_lat) if raw_lat is not None else 27.33
+    orig_lon = float(raw_lon) if raw_lon is not None else 88.61
+    loc_name = location.get("name") or "Target Sector"
+    loc_district = location.get("district") or loc_name
+    loc_state = location.get("state") or "India"
 
     # Sort shelters by distance
     sorted_shelters = []
@@ -62,53 +66,63 @@ def plan_evacuation_route(location: Dict[str, Any]) -> Dict[str, Any]:
 
     sorted_shelters.sort(key=lambda x: x["distance_km"])
 
-    # If the nearest static shelter is more than 35 km away, synthesize local authoritative district shelters
+    # If no static shelter is within 35 km, synthesize estimated local assembly placeholders
     if not sorted_shelters or sorted_shelters[0]["distance_km"] > 35.0:
-        local_shelters = [
-            {
-                "id": f"shelter-local-{loc_district.lower().replace(' ', '-')}-1",
-                "name": f"{loc_district} District Emergency Operations Center & NDRF Base",
-                "type": "Primary NDRF Staging Post & Safe Assembly Ground",
-                "lat": round(orig_lat - 0.042, 5),
-                "lng": round(orig_lon + 0.038, 5),
-                "district": loc_district,
-                "state": loc_state,
-                "distance_km": 6.8,
-                "estimated_minutes": 18,
-                "capacity": 850,
-                "contact": "1077 / 1078 (NDRF)",
-                "facilities": ["Medical Triage", "Emergency Generator", "Clean Water Stock", "Satellite Uplink"]
-            },
-            {
-                "id": f"shelter-local-{loc_district.lower().replace(' ', '-')}-2",
-                "name": f"{loc_district} High-Ground Community Relief Shelter",
-                "type": "Designated High-Elevation Safe Zone",
-                "lat": round(orig_lat + 0.035, 5),
-                "lng": round(orig_lon - 0.045, 5),
-                "district": loc_district,
-                "state": loc_state,
-                "distance_km": 8.4,
-                "estimated_minutes": 24,
-                "capacity": 550,
-                "contact": "112 (ERSS)",
-                "facilities": ["First Aid Station", "Thermal Blankets", "Dry Rations"]
-            },
-            {
-                "id": f"shelter-local-{loc_district.lower().replace(' ', '-')}-3",
-                "name": f"{loc_district} Civil Defense Transit Camp",
-                "type": "Multi-Purpose Cyclone & Flood Shelter",
-                "lat": round(orig_lat - 0.025, 5),
-                "lng": round(orig_lon - 0.052, 5),
-                "district": loc_district,
-                "state": loc_state,
-                "distance_km": 9.2,
-                "estimated_minutes": 27,
-                "capacity": 400,
-                "contact": "1070 (State Control)",
-                "facilities": ["Clean Drinking Water", "Solar Backup Power", "Child Care Tent"]
-            }
+        slug = loc_district.lower().replace(" ", "-")
+        local_specs = [
+            (
+                1,
+                f"{loc_district} District Emergency Operations Center & NDRF Base (Estimated)",
+                "Estimated Local Assembly Placeholder — Verify with District Collector",
+                -0.042,
+                0.038,
+                850,
+                "1077 / 1078 (NDRF)",
+                ["Medical Triage", "Emergency Generator", "Clean Water Stock", "Satellite Uplink"],
+            ),
+            (
+                2,
+                f"{loc_district} High-Ground Community Relief Shelter (Estimated)",
+                "Estimated Local Assembly Placeholder — Verify with District Collector",
+                0.035,
+                -0.045,
+                550,
+                "112 (ERSS)",
+                ["First Aid Station", "Thermal Blankets", "Dry Rations"],
+            ),
+            (
+                3,
+                f"{loc_district} Civil Defense Transit Camp (Estimated)",
+                "Estimated Local Assembly Placeholder — Verify with District Collector",
+                -0.025,
+                -0.052,
+                400,
+                "1070 (State Control)",
+                ["Clean Drinking Water", "Solar Backup Power", "Child Care Tent"],
+            ),
         ]
-        sorted_shelters = local_shelters + sorted_shelters
+        local_shelters = []
+        for idx, s_name, s_type, dlat, dlng, cap, contact, facilities in local_specs:
+            s_lat = round(min(90.0, max(-90.0, orig_lat + dlat)), 5)
+            s_lng = round(((orig_lon + dlng + 180.0) % 360.0) - 180.0, 5)
+            dist = _haversine_distance_km(orig_lat, orig_lon, s_lat, s_lng)
+            local_shelters.append({
+                "id": f"shelter-local-{slug}-{idx}",
+                "name": s_name,
+                "type": s_type,
+                "lat": s_lat,
+                "lng": s_lng,
+                "district": loc_district,
+                "state": loc_state,
+                "distance_km": dist,
+                "estimated_minutes": int(max(8, dist * 2.8)),
+                "capacity": cap,
+                "contact": contact,
+                "facilities": facilities,
+                "verified": False,
+                "provenance": "ESTIMATED_LOCAL_PLACEHOLDER",
+            })
+        sorted_shelters = sorted(local_shelters + sorted_shelters, key=lambda x: x["distance_km"])
 
     nearest_shelter = sorted_shelters[0]
 
@@ -168,7 +182,7 @@ def plan_evacuation_route(location: Dict[str, Any]) -> Dict[str, Any]:
             "distance_km": primary_distance,
             "estimated_minutes": nearest_shelter["estimated_minutes"],
             "road_type": "Primary Valley Bypass (State Highway)",
-            "clearance_status": "CLEAR / PASSABLE",
+            "clearance_status": "UNVERIFIED — CHECK LOCAL AUTHORITIES",
             "isAlternative": False
         },
         "alternative_route": {
@@ -176,7 +190,7 @@ def plan_evacuation_route(location: Dict[str, Any]) -> Dict[str, Any]:
             "distance_km": alt_distance,
             "estimated_minutes": int(nearest_shelter["estimated_minutes"] * 1.3),
             "road_type": "Secondary Ridge Corridor",
-            "clearance_status": "MONITORED",
+            "clearance_status": "ADVISORY ONLY — MONITORED",
             "isAlternative": True
         },
         "evacuation_instructions": [

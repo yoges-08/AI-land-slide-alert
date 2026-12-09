@@ -4,6 +4,8 @@ Supports both real Twilio SMS gateway delivery and offline/demo simulation mode.
 Subscribers are stored in the database (``subscribers`` table). The log of recent
 dispatched alerts is a small in-memory circular buffer.
 """
+import itertools
+import threading
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Any
@@ -13,6 +15,8 @@ from backend.app.core.database import SessionLocal
 from backend.app.models.db_models import Subscriber
 
 # In-memory Circular Notification Log (Max 50 items)
+_LOG_LOCK = threading.Lock()
+_LOG_SEQ = itertools.count(1)
 _NOTIFICATION_LOG: List[Dict[str, Any]] = [
     {
         "id": "notif-init-1",
@@ -21,7 +25,7 @@ _NOTIFICATION_LOG: List[Dict[str, Any]] = [
         "risk_level": "Critical",
         "risk_score": 88,
         "status": "DEMO_DELIVERED",
-        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Wayanad\nRisk Level: Critical (88%)\nAction: Move to designated NDRF relief shelter\nTime: 14:30 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
+        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Wayanad\nHazard Index: Critical (88/100, Uncalibrated)\nAction: Move to designated NDRF relief shelter\nTime: 14:30 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
         "timestamp_ist": "14:30 IST (Demo)",
         "created_at": datetime.now(timezone.utc).isoformat()
     },
@@ -32,7 +36,7 @@ _NOTIFICATION_LOG: List[Dict[str, Any]] = [
         "risk_level": "High",
         "risk_score": 72,
         "status": "DEMO_DELIVERED",
-        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Chamoli\nRisk Level: High (72%)\nAction: Avoid hillside roads and riverbanks\nTime: 12:15 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
+        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Chamoli\nHazard Index: High (72/100, Uncalibrated)\nAction: Avoid hillside roads and riverbanks\nTime: 12:15 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
         "timestamp_ist": "12:15 IST (Demo)",
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -77,7 +81,8 @@ def _subscriber_to_dict(sub: Subscriber) -> Dict[str, Any]:
 
 def get_notification_log(limit: int = 50, masked: bool = False) -> List[Dict[str, Any]]:
     """Returns the most recent dispatched notifications (optionally with phone numbers masked)."""
-    entries = list(reversed(_NOTIFICATION_LOG))[:limit]
+    with _LOG_LOCK:
+        entries = list(reversed(_NOTIFICATION_LOG))[:limit]
     if not masked:
         return entries
     return [{**e, "phone_number": mask_phone(e.get("phone_number"))} for e in entries]
@@ -149,14 +154,14 @@ def send_sms_alert(
     message_body = (
         f"🚨 LANDSAFE-NER ALERT\n"
         f"District: {district_name}\n"
-        f"Risk Level: {risk_level} ({risk_score}%)\n"
+        f"Hazard Index: {risk_level} ({risk_score}/100, Uncalibrated)\n"
         f"Action: {action}\n"
         f"Time: {time_str}\n"
         f"⚠️ This is an AI prediction. Follow official NDMA/IMD advisories."
     )
 
     log_entry = {
-        "id": f"notif-{int(time.time() * 1000)}",
+        "id": f"notif-{int(time.time() * 1000)}-{next(_LOG_SEQ)}",
         "phone_number": phone_number,
         "district": district_name,
         "risk_level": risk_level,
@@ -207,9 +212,10 @@ def send_test_alert(phone_number: str, district: Optional[str] = "Wayanad") -> D
 def broadcast_critical_alert(district_name: str, risk_score: int, risk_level: str = "Critical") -> List[Dict[str, Any]]:
     """Broadcasts alert to all registered subscribers for the district."""
     results = []
+    target_dist = (district_name or "").strip().lower()
     for sub in get_subscribers():
-        sub_dist = sub.get("district", "All Districts")
-        if sub_dist == "All Districts" or sub_dist.lower() in district_name.lower():
+        sub_dist = (sub.get("district") or "All Districts").strip().lower()
+        if sub_dist == "all districts" or (target_dist and sub_dist == target_dist):
             res = send_sms_alert(
                 phone_number=sub["phone_number"],
                 district_name=district_name,
@@ -221,6 +227,7 @@ def broadcast_critical_alert(district_name: str, risk_score: int, risk_level: st
 
 
 def _append_to_log(entry: Dict[str, Any]):
-    _NOTIFICATION_LOG.append(entry)
-    if len(_NOTIFICATION_LOG) > 50:
-        _NOTIFICATION_LOG.pop(0)
+    with _LOG_LOCK:
+        _NOTIFICATION_LOG.append(entry)
+        if len(_NOTIFICATION_LOG) > 50:
+            _NOTIFICATION_LOG.pop(0)

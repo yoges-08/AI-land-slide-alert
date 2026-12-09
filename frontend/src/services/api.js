@@ -1,4 +1,5 @@
-const BACKEND_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://ai-land-slide-alert.onrender.com' : '');
+const ENV = import.meta.env || {};
+const BACKEND_URL = ENV.VITE_API_BASE_URL || (ENV.PROD ? 'https://ai-land-slide-alert.onrender.com' : '');
 const API_BASE = BACKEND_URL ? `${BACKEND_URL.replace(/\/+$/, '')}/api` : '/api';
 
 // Enforce at most 1 identical read request per 5 minutes to protect Render uptime & external API quotas
@@ -36,7 +37,16 @@ async function fetchWithWakeRetry(url, options = {}, timeoutMs = 45000, retries 
   }
 }
 
-async function cachedFetch(cacheKey, fetcher, { ttlMs = CACHE_TTL_MS, forceRefresh = false } = {}) {
+export function parseCalendarDate(dtStr) {
+  if (!dtStr) return new Date(NaN);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dtStr).trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  return new Date(dtStr);
+}
+
+async function cachedFetch(cacheKey, fetcher, { ttlMs = CACHE_TTL_MS, forceRefresh = false, isCacheable = null } = {}) {
   const now = Date.now();
   if (!forceRefresh) {
     const cached = _RESPONSE_CACHE.get(cacheKey);
@@ -51,7 +61,9 @@ async function cachedFetch(cacheKey, fetcher, { ttlMs = CACHE_TTL_MS, forceRefre
   const promise = (async () => {
     try {
       const value = await fetcher();
-      const valid = Array.isArray(value) ? value.length > 0 : Boolean(value);
+      const valid = isCacheable
+        ? isCacheable(value)
+        : (Array.isArray(value) ? value.length > 0 : Boolean(value));
       if (valid) {
         _RESPONSE_CACHE.set(cacheKey, { ts: Date.now(), value });
       }
@@ -181,7 +193,7 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
     const startIdx = Math.max(0, todayIdx - 6);
     for (let i = startIdx; i <= todayIdx; i++) {
       const dtStr = dailyTimes[i];
-      const d = new Date(dtStr);
+      const d = parseCalendarDate(dtStr);
       const formattedDate = !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : dtStr;
       rainfallTrend7d.push({
         date: formattedDate,
@@ -190,7 +202,7 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
       });
     }
 
-    const rainfall7d = Math.round((rainfallTrend7d.reduce((a, b) => a + (b.rainfall_mm || 0), 0)) * 10) / 10;
+    const rainfall7d = Math.round((rainfallTrend7d.reduce((a, b) => a + (b.rainfall_mm ?? 0), 0)) * 10) / 10;
 
     // 5-day forecast starting today / tomorrow
     const forecast5d = [];
@@ -200,7 +212,7 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
     for (let i = todayIdx; i < Math.min(todayIdx + 5, dailyTimes.length); i++) {
       const dtStr = dailyTimes[i];
       const offset = i - todayIdx;
-      const d = new Date(dtStr);
+      const d = parseCalendarDate(dtStr);
       const dayName = offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : (!isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { weekday: 'short' }) : `Day ${offset}`);
       const code = dailyCodes[i] ?? 0;
       const [fCond, fIcon] = WMO_MAP[code] || ['Clear', 'Sun'];
@@ -212,7 +224,7 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
         temp_max: dailyMax[i] != null ? Math.round(dailyMax[i]) : 30,
         temp_min: dailyMin[i] != null ? Math.round(dailyMin[i]) : 20,
         rainfall_mm: dailyPrecip[i] != null ? Math.round(dailyPrecip[i] * 10) / 10 : 0,
-        precipitation_sum: dailyPrecip[i] || 0,
+        precipitation_sum: dailyPrecip[i] ?? 0,
       });
     }
 
@@ -232,7 +244,7 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
       rainfall_trend_7d: rainfallTrend7d,
       forecast_5d: forecast5d,
       observed: {
-        rainfall_1h: current.precipitation || 0.0,
+        rainfall_1h: current.precipitation ?? 0.0,
         rainfall_24h: rainfall24h,
         rainfall_7d_cumulative: rainfall7d,
         soil_moisture_pct: latestSoilMoisture,
@@ -251,26 +263,26 @@ export async function fetchDirectOpenMeteo(lat, lon, forceRefresh = false) {
 export async function predictLandslide(features) {
   try {
     const payload = {
-      latitude: features.latitude || 27.33,
-      longitude: features.longitude || 88.61,
-      elevation: features.elevation || 1650.0,
-      slope: features.slope || 25.0,
-      rainfall_1h: features.rainfall_1h || 0.0,
-      rainfall_24h: features.rainfall_24h != null ? features.rainfall_24h : 0.0,
-      rainfall_7d_cumulative: features.rainfall_7d_cumulative || 0.0,
-      rainfall_intensity: features.rainfall_intensity || features.rainfall_1h || 0.0,
+      latitude: features.latitude ?? 27.33,
+      longitude: features.longitude ?? 88.61,
+      elevation: features.elevation ?? 1650.0,
+      slope: features.slope ?? 25.0,
+      rainfall_1h: features.rainfall_1h ?? 0.0,
+      rainfall_24h: features.rainfall_24h ?? 0.0,
+      rainfall_7d_cumulative: features.rainfall_7d_cumulative ?? 0.0,
+      rainfall_intensity: features.rainfall_intensity ?? features.rainfall_1h ?? 0.0,
       soil_type: features.soil_type || 'Clay Loam',
       geology: features.geology || 'Sedimentary',
-      distance_road: features.distance_road || 200.0,
-      distance_river: features.distance_river || 500.0,
-      historical_landslides: features.historical_landslides || 0,
+      distance_road: features.distance_road ?? 200.0,
+      distance_river: features.distance_river ?? 500.0,
+      historical_landslides: features.historical_landslides ?? 0,
       aspect: features.aspect || 'N',
       land_cover: features.land_cover || 'Dense Forest',
-      snow_cover_pct: features.snow_cover_pct || 0.0,
-      snowmelt_rate: features.snowmelt_rate || 0.0,
-      bare_soil_pct: features.bare_soil_pct || 10.0,
-      vegetation_index: features.vegetation_index || 0.6,
-      farm_change_flag: features.farm_change_flag || false,
+      snow_cover_pct: features.snow_cover_pct ?? 0.0,
+      snowmelt_rate: features.snowmelt_rate ?? 0.0,
+      bare_soil_pct: features.bare_soil_pct ?? 10.0,
+      vegetation_index: features.vegetation_index ?? 0.6,
+      farm_change_flag: features.farm_change_flag ?? false,
     };
     const res = await fetch(`${API_BASE}/predict`, {
       method: 'POST',
@@ -316,10 +328,19 @@ export async function fetchLocationDetail(locId, fallbackLoc = null, forceRefres
             if (directWeather) {
               data.weather = directWeather;
 
-              // Trigger real ML model inference via /api/predict using observed physical features
+              // Trigger real ML model inference via /api/predict using observed physical & satellite features
               try {
+                const satFeatures = {};
+                if (data.satellite) {
+                  for (const key of ['snow_cover_pct', 'snowmelt_rate', 'bare_soil_pct', 'vegetation_index', 'farm_change_flag']) {
+                    if (data.satellite[key] != null) {
+                      satFeatures[key] = data.satellite[key];
+                    }
+                  }
+                }
                 const prediction = await predictLandslide({
                   ...data.location,
+                  ...satFeatures,
                   ...directWeather,
                   rainfall_1h: directWeather.rainfall_1h,
                   rainfall_24h: directWeather.rainfall_24h,
@@ -339,7 +360,10 @@ export async function fetchLocationDetail(locId, fallbackLoc = null, forceRefres
                     status: 'LIVE_MODEL_INFERENCE',
                     inputs: {
                       weather: { status: 'LIVE', source: 'Open-Meteo Live Telemetry' },
-                      satellite: data.satellite?.data_status || { status: 'STANDBY', source: 'NASA/Copernicus' }
+                      satellite: data.satellite?.data_status || {
+                        status: data.satellite?.status || 'STANDBY',
+                        source: data.satellite?.source || 'NASA/Copernicus',
+                      }
                     }
                   };
                 }
@@ -355,7 +379,15 @@ export async function fetchLocationDetail(locId, fallbackLoc = null, forceRefres
         return null;
       }
     },
-    { forceRefresh }
+    {
+      forceRefresh,
+      isCacheable: (value) => {
+        if (!value) return false;
+        const weatherOffline = !value.weather || value.weather.status === 'OFFLINE';
+        const predNoData = !value.prediction || value.prediction.status === 'NO_DATA';
+        return !(weatherOffline && predNoData);
+      },
+    }
   );
 }
 
@@ -417,12 +449,12 @@ export async function runSimulateWhatIf(sliderData) {
     return await res.json();
   } catch (err) {
     console.warn('Interactive simulation fetch error, computing offline fallback:', err);
-    const rainfall = Number(sliderData.rainfall_intensity) || 80;
-    const soil = Number(sliderData.soil_moisture) || 50;
-    const slope = Number(sliderData.slope) || 30;
-    const eq = Number(sliderData.earthquake_magnitude) || 0;
-    const veg = Number(sliderData.vegetation_cover) || 50;
-    const duration = Number(sliderData.duration) || 24;
+    const rainfall = Number(sliderData.rainfall_intensity ?? 80);
+    const soil = Number(sliderData.soil_moisture ?? 50);
+    const slope = Number(sliderData.slope ?? 30);
+    const eq = Number(sliderData.earthquake_magnitude ?? 0);
+    const veg = Number(sliderData.vegetation_cover ?? 50);
+    const duration = Number(sliderData.duration ?? 24);
 
     const slopeFactor = Math.min(1.0, Math.max(0.0, (slope - 5.0) / 42.0));
     const rainLoad = Math.min(1.0, (rainfall * Math.pow(duration / 24.0, 0.5)) / 260.0);
@@ -643,10 +675,12 @@ export async function fetchSources(forceRefresh = false) {
   );
 }
 
-export async function triggerSourceIngestion(sourceId) {
+export async function triggerSourceIngestion(sourceId, adminKey = '') {
   try {
+    const headers = adminKey ? { 'X-API-Key': adminKey } : {};
     const res = await fetch(`${API_BASE}/sources/${encodeURIComponent(sourceId)}/trigger`, {
       method: 'POST',
+      headers,
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
@@ -655,15 +689,52 @@ export async function triggerSourceIngestion(sourceId) {
   }
 }
 
-export async function fetchMemoryDiagnostics() {
+export async function fetchMemoryDiagnosticsStatus(adminKey = '') {
   try {
-    const res = await fetch(`${API_BASE}/debug/memory`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const headers = adminKey ? { 'X-API-Key': adminKey } : {};
+    const res = await fetch(`${API_BASE}/debug/memory`, { headers });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        data: null,
+        detail: data?.detail || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status, data };
   } catch (err) {
     console.warn('Memory diagnostics fetch error:', err);
-    return null;
+    return { ok: false, status: 0, data: null, detail: String(err) };
   }
+}
+
+export async function fetchMemoryDiagnostics(adminKey = '') {
+  const res = await fetchMemoryDiagnosticsStatus(adminKey);
+  return res.data;
+}
+
+export function subscribeEventsStream(onAlertUpdate, onError = null) {
+  if (typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  const source = new EventSource(`${API_BASE}/events/stream`);
+  const handleUpdate = (event) => {
+    try {
+      const payload = JSON.parse(event.data);
+      onAlertUpdate?.(payload);
+    } catch (err) {
+      console.warn('Failed to parse SSE alert_update payload:', err);
+    }
+  };
+  source.addEventListener('alert_update', handleUpdate);
+  if (onError) {
+    source.onerror = onError;
+  }
+  return () => {
+    source.removeEventListener('alert_update', handleUpdate);
+    source.close();
+  };
 }
 
 export function exportReportPdfUrl(locId) {

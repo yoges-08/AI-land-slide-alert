@@ -270,6 +270,7 @@ def test_postgres_queries_do_not_emit_postgis_st_asewkb_by_default():
     proc = subprocess.run(
         [sys.executable, "-c", code],
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,

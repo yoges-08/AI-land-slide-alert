@@ -11,10 +11,39 @@ from backend.app.models.db_models import Report
 logger = logging.getLogger(__name__)
 
 
+def _normalize_pdf_text(text: str) -> str:
+    """Replace common Unicode punctuation with ASCII equivalents before latin-1 encoding."""
+    return (
+        text.replace("\u2014", "-")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2022", "*")
+    )
+
+
 def _pdf_escape(text: str) -> str:
     """Escape characters for PDF literal strings and strip non-ASCII for Helvetica."""
-    ascii_text = text.encode("latin-1", errors="replace").decode("latin-1")
+    ascii_text = _normalize_pdf_text(text).encode("latin-1", errors="replace").decode("latin-1")
     return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _wrap_line(line: str, width: int = 82, subsequent_indent: str = "   ") -> List[str]:
+    """Wrap long metadata lines cleanly so text never overflows the 612pt page margin."""
+    normalized = _normalize_pdf_text(line)
+    if not normalized:
+        return [""]
+    if len(normalized) <= width:
+        return [normalized]
+    return textwrap.wrap(normalized, width=width, subsequent_indent=subsequent_indent) or [normalized]
+
+
+def _fmt(mapping: Dict[str, Any], key: str, fallback: str = "N/A") -> Any:
+    """Return mapping[key] unless missing or None (preserving valid falsy values like 0.0/False)."""
+    val = mapping.get(key)
+    return fallback if val is None else val
 
 
 def generate_hazard_pdf(report: Dict[str, Any]) -> bytes:
@@ -24,40 +53,42 @@ def generate_hazard_pdf(report: Dict[str, Any]) -> bytes:
     weather = report.get("observed_weather") or {}
     sat = report.get("satellite_observations") or {}
     haz = report.get("hazard_assessment") or {}
+    weather_src = sources.get("weather") or {}
+    sat_src = sources.get("satellite") or {}
 
     lines: List[str] = [
         "LANDSAFE-NER - HAZARD ASSESSMENT BRIEF",
         "=" * 72,
-        f"Title: {report.get('title', 'District Hazard Assessment')}",
-        f"Generated At (UTC): {report.get('generated_at', 'N/A')}",
+        f"Title: {_fmt(report, 'title', 'District Hazard Assessment')}",
+        f"Generated At (UTC): {_fmt(report, 'generated_at', 'N/A')}",
         "",
         "1. LOCATION & TERRAIN METADATA",
-        f"   Site / District: {loc.get('name', 'N/A')} ({loc.get('district', 'N/A')}, {loc.get('state', 'N/A')})",
-        f"   Coordinates:     {loc.get('latitude', '--')} N, {loc.get('longitude', '--')} E",
-        f"   Elevation:       {loc.get('elevation', '--')} m   |   Slope: {loc.get('slope', '--')} deg",
-        f"   Coverage Tier:   {loc.get('coverage_tier', 'N/A')}   |   Provenance: {loc.get('provenance', 'N/A')}",
-        f"   Terrain Note:    {loc.get('terrain_provenance', 'N/A')}",
+        f"   Site / District: {_fmt(loc, 'name', 'N/A')} ({_fmt(loc, 'district', 'N/A')}, {_fmt(loc, 'state', 'N/A')})",
+        f"   Coordinates:     {_fmt(loc, 'latitude', '--')} N, {_fmt(loc, 'longitude', '--')} E",
+        f"   Elevation:       {_fmt(loc, 'elevation', '--')} m   |   Slope: {_fmt(loc, 'slope', '--')} deg",
+        f"   Coverage Tier:   {_fmt(loc, 'coverage_tier', 'N/A')}   |   Provenance: {_fmt(loc, 'provenance', 'N/A')}",
+        f"   Terrain Note:    {_fmt(loc, 'terrain_provenance', 'N/A')}",
         "",
         "2. DATA SOURCES & FRESHNESS STATUS",
-        f"   Weather Status:  {(sources.get('weather') or {}).get('status', 'NO_DATA')}",
-        f"   Satellite Stat:  {(sources.get('satellite') or {}).get('status', 'NO_DATA')}",
-        f"   Model Calib:     {sources.get('model', 'UNCALIBRATED')}",
+        f"   Weather Status:  {_fmt(weather_src, 'status', 'NO_DATA')}",
+        f"   Satellite Stat:  {_fmt(sat_src, 'status', 'NO_DATA')}",
+        f"   Model Calib:     {_fmt(sources, 'model', 'UNCALIBRATED')}",
         "",
         "3. OBSERVED METEOROLOGY (OPEN-METEO / RECONCILED)",
-        f"   Temperature:     {weather.get('temperature', 'N/A')} C   |   Humidity: {weather.get('humidity', 'N/A')} %",
-        f"   Wind Speed:      {weather.get('wind_speed', 'N/A')} km/h",
-        f"   Rainfall (1h):   {weather.get('rainfall_1h', 'N/A')} mm",
-        f"   Rainfall (24h):  {weather.get('rainfall_24h', 'N/A')} mm",
-        f"   Rainfall (7d):   {weather.get('rainfall_7d_cumulative', 'N/A')} mm",
+        f"   Temperature:     {_fmt(weather, 'temperature', 'N/A')} C   |   Humidity: {_fmt(weather, 'humidity', 'N/A')} %",
+        f"   Wind Speed:      {_fmt(weather, 'wind_speed', 'N/A')} km/h",
+        f"   Rainfall (1h):   {_fmt(weather, 'rainfall_1h', 'N/A')} mm",
+        f"   Rainfall (24h):  {_fmt(weather, 'rainfall_24h', 'N/A')} mm",
+        f"   Rainfall (7d):   {_fmt(weather, 'rainfall_7d_cumulative', 'N/A')} mm",
         "",
         "4. SATELLITE EARTH OBSERVATION",
-        f"   NDVI Vegetation: {sat.get('vegetation_index', 'N/A')}   |   Bare Soil: {sat.get('bare_soil_pct', 'N/A')} %",
-        f"   Snow Cover:      {sat.get('snow_cover_pct', 'N/A')} %  |   Flood Extent: {sat.get('flood_extent_flag', 'N/A')}",
+        f"   NDVI Vegetation: {_fmt(sat, 'vegetation_index', 'N/A')}   |   Bare Soil: {_fmt(sat, 'bare_soil_pct', 'N/A')} %",
+        f"   Snow Cover:      {_fmt(sat, 'snow_cover_pct', 'N/A')} %  |   Flood Extent: {_fmt(sat, 'flood_extent_flag', 'N/A')}",
         "",
         "5. HAZARD & GEOTECHNICAL ASSESSMENT",
-        f"   Hazard Index:    {haz.get('hazard_index', 'NO_DATA')}   |   Category: {haz.get('risk_category', 'NO_DATA')}",
-        f"   Flood Index:     {haz.get('flood_index', 'NO_DATA')}   |   Factor of Safety (FoS): {haz.get('factor_of_safety', 'N/A')}",
-        f"   Calibration:     {haz.get('calibration', 'UNCALIBRATED')}",
+        f"   Hazard Index:    {_fmt(haz, 'hazard_index', 'NO_DATA')}   |   Category: {_fmt(haz, 'risk_category', 'NO_DATA')}",
+        f"   Flood Index:     {_fmt(haz, 'flood_index', 'NO_DATA')}   |   Factor of Safety (FoS): {_fmt(haz, 'factor_of_safety', 'N/A')}",
+        f"   Calibration:     {_fmt(haz, 'calibration', 'UNCALIBRATED')}",
     ]
 
     note = haz.get("note")
@@ -75,8 +106,14 @@ def generate_hazard_pdf(report: Dict[str, Any]) -> bytes:
     lines.append("7. STATUTORY ADVISORY NOTICE")
     lines.extend(textwrap.wrap(str(report.get("advisory_notice", "")), width=82))
 
+    # Wrap any long metadata/note lines to fit within the 612pt page width
+    wrapped_lines: List[str] = []
+    for raw_line in lines:
+        indent = "   " if raw_line.startswith("   ") else ""
+        wrapped_lines.extend(_wrap_line(raw_line, width=82, subsequent_indent=indent))
+
     # Paginate lines (max 48 lines per page)
-    pages_lines = [lines[i:i + 48] for i in range(0, len(lines), 48)] or [["Empty Report"]]
+    pages_lines = [wrapped_lines[i:i + 48] for i in range(0, len(wrapped_lines), 48)] or [["Empty Report"]]
 
     # Build PDF objects cleanly
     objects: List[bytes] = []

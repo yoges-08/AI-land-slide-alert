@@ -19,6 +19,7 @@ satellite source, and is labelled as such.
 from __future__ import annotations
 
 import asyncio
+from email.utils import parsedate_to_datetime
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -29,6 +30,7 @@ from backend.app.core.config import settings
 from backend.app.core.freshness import (
     Provenance, freshness_tier, liveness, no_data, utcnow,
 )
+from backend.app.ingestion.rate_limiter import get_rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +138,24 @@ def _to_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
+def _parse_retry_after(header_val: Optional[str], default: int = 60) -> int:
+    """Parse integer/float seconds or HTTP-date Retry-After header safely."""
+    if not header_val:
+        return default
+    raw = str(header_val).strip()
+    try:
+        return max(1, int(float(raw)))
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(1, int((dt - utcnow()).total_seconds()))
+    except Exception:
+        return default
+
+
 async def fetch_live_weather(lat: float, lon: float) -> dict[str, Any]:
     """Fetch observed + forecast weather, or return NO DATA. Uses 30-min TTL cache, 11km grid, and rate throttling."""
     global _LAST_REQUEST_TIME
@@ -168,6 +188,7 @@ async def fetch_live_weather(lat: float, lon: float) -> dict[str, Any]:
     }
 
     last_error = None
+    limiter = get_rate_limiter("open_meteo")
     async with _OPEN_METEO_SEMAPHORE:
         elapsed = time.time() - _LAST_REQUEST_TIME
         if elapsed < _MIN_REQUEST_INTERVAL_S:
@@ -176,18 +197,20 @@ async def fetch_live_weather(lat: float, lon: float) -> dict[str, Any]:
 
         client = await _get_weather_http_client()
         for attempt in range(settings.OPEN_METEO_RETRIES + 1):
+            if not await limiter.acquire_async(1):
+                last_error = "Open-Meteo daily rate limit budget exhausted"
+                break
             try:
                 response = await client.get(OPEN_METEO_URL, params=params, headers=headers)
                 if response.status_code == 200:
                     parsed = parse_open_meteo_response(response.json(), lat, lon)
                     _LAST_SUCCESS[cache_key] = parsed["data_status"]["observed_at"] or utcnow().isoformat()
-                    _WEATHER_CACHE[cache_key] = (now_ts, parsed)
+                    _WEATHER_CACHE[cache_key] = (time.time(), parsed)
                     return parsed
                 elif response.status_code == 429:
-                    retry_after = int(response.headers.get("Retry-After", 60))
-                    logger.warning("Open-Meteo 429 rate-limit; backing off %ds for key %s", retry_after, cache_key)
+                    retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                    logger.warning("Open-Meteo 429 rate-limit; entering cooldown (%ds) for key %s", retry_after, cache_key)
                     _WEATHER_CACHE[cache_key] = (time.time(), None)
-                    await asyncio.sleep(min(retry_after, 120))
                     last_error = f"HTTP 429 (Rate-limited, retry after {retry_after}s)"
                     break
                 last_error = f"HTTP {response.status_code}"
@@ -233,12 +256,16 @@ def _observed_window_sum(hourly_times: list[str], values: list, now: datetime,
     """
     if not hourly_times or not values:
         return None, 0
+    if now.tzinfo is not None:
+        now = now.astimezone(IST).replace(tzinfo=None)
     window_start = now - timedelta(hours=hours)
     total, count = 0.0, 0
     for ts_str, val in zip(hourly_times, values):
         ts = _parse_iso(ts_str)
         if ts is None or val is None:
             continue
+        if ts.tzinfo is not None:
+            ts = ts.astimezone(IST).replace(tzinfo=None)
         if window_start < ts <= now:          # strictly past-or-present only
             total += float(val)
             count += 1
@@ -252,7 +279,9 @@ def parse_open_meteo_response(data: dict, lat: float, lon: float) -> dict[str, A
     daily = data.get("daily", {}) or {}
     hourly = data.get("hourly", {}) or {}
 
-    now = _parse_iso(current.get("time", "")) or datetime.now()
+    now = _parse_iso(current.get("time", "")) or datetime.now(IST).replace(tzinfo=None)
+    if now.tzinfo is not None:
+        now = now.astimezone(IST).replace(tzinfo=None)
     received_at = utcnow()
 
     wmo_code = current.get("weather_code")

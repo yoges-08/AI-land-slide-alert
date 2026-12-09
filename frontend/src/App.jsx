@@ -18,6 +18,12 @@ import NotificationPanel from './components/NotificationPanel';
 import EvacuationPanel from './components/EvacuationPanel';
 import DisclaimerFooter from './components/DisclaimerFooter';
 import DataSourceTag from './components/DataSourceTag';
+import {
+  mergeLocationDetail,
+  findDistrictMatch,
+  filterLocationsList,
+  computeRiskCounts,
+} from './utils/hazardHelpers';
 
 import {
   fetchLocations,
@@ -31,8 +37,9 @@ import {
   fetchHistory,
   fetchSources,
   triggerSourceIngestion,
-  fetchMemoryDiagnostics,
+  fetchMemoryDiagnosticsStatus,
   fetchModelInfo,
+  subscribeEventsStream,
   clearApiCache
 } from './services/api';
 
@@ -88,6 +95,9 @@ export default function App() {
   const [modelMeta, setModelMeta] = useState(null);
   const [triggeringSource, setTriggeringSource] = useState(null);
   const [sourceMsg, setSourceMsg] = useState(null);
+  const [adminKey, setAdminKey] = useState('');
+  const [memoryError, setMemoryError] = useState(null);
+  const [thresholdAlert, setThresholdAlert] = useState(null);
 
   // Global Keyboard Shortcuts (Ctrl/Cmd+K to toggle AI, Escape to close)
   useEffect(() => {
@@ -103,8 +113,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [isAiAssistantOpen]);
 
-  // Active request ref to prevent race conditions during rapid district switching
+  // Active request refs to prevent race conditions during rapid district switching
   const activeReqRef = useRef(0);
+  const activeHistoryReqRef = useRef(0);
 
   // Initial Load and Reconnect
   const loadAllData = async (forceRefresh = false) => {
@@ -182,28 +193,62 @@ export default function App() {
 
   useEffect(() => {
     loadAllData();
+    const unsubscribe = subscribeEventsStream((payload) => {
+      if (Array.isArray(payload?.alerts)) {
+        setAlerts(payload.alerts);
+      }
+    });
+    return () => unsubscribe();
   }, []);
 
   // Load Historical Data tab when active or location changes
   useEffect(() => {
-    if (activeTab === 'history' && selectedLocation?.id) {
-      setHistoryLoading(true);
-      fetchHistory(selectedLocation.id).then((res) => {
-        setHistoryData(res);
-        setHistoryLoading(false);
-      });
+    setHistoryData(null);
+    if (activeTab !== 'history' || !selectedLocation?.id) {
+      setHistoryLoading(false);
+      return;
     }
+    let cancelled = false;
+    const hReqId = ++activeHistoryReqRef.current;
+    setHistoryLoading(true);
+    fetchHistory(selectedLocation.id)
+      .then((res) => {
+        if (!cancelled && activeHistoryReqRef.current === hReqId) {
+          setHistoryData(res);
+          setHistoryLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && activeHistoryReqRef.current === hReqId) {
+          setHistoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab, selectedLocation?.id]);
 
   // Load Settings / System Diagnostics tab when active
-  const loadSystemSettings = async (forceRefresh = false) => {
-    const [srcs, mem, mod] = await Promise.all([
+  const loadSystemSettings = async (forceRefresh = false, keyOverride = adminKey) => {
+    const [srcs, memRes, mod] = await Promise.all([
       fetchSources(forceRefresh),
-      fetchMemoryDiagnostics(),
+      fetchMemoryDiagnosticsStatus(keyOverride),
       fetchModelInfo(forceRefresh)
     ]);
     setSourcesData(srcs);
-    setMemoryData(mem);
+    if (memRes?.ok) {
+      setMemoryData(memRes.data);
+      setMemoryError(null);
+    } else {
+      setMemoryData(null);
+      if (memRes?.status === 401) {
+        setMemoryError('Admin API key required (401). Enter X-API-Key below.');
+      } else if (memRes?.status === 503) {
+        setMemoryError('Admin diagnostics disabled on server (503: ADMIN_API_KEY unset).');
+      } else {
+        setMemoryError(memRes?.detail || 'Memory diagnostics unavailable.');
+      }
+    }
     setModelMeta(mod);
   };
 
@@ -217,6 +262,13 @@ export default function App() {
     const reqId = ++activeReqRef.current;
     const targetLoc = locObj || (locations || []).find((l) => l && l.id === locId);
     if (!targetLoc) return;
+
+    setLocationDetail(null);
+    setLiveWeather(null);
+    setHistoryData(null);
+    setEvacuationRoute(null);
+    setSafeShelters([]);
+    setThresholdAlert(null);
 
     // Fast-path: Instantly fetch direct weather (<250ms) to update forecast and rainfall charts
     if (targetLoc.latitude && targetLoc.longitude) {
@@ -235,28 +287,20 @@ export default function App() {
       if (activeReqRef.current !== reqId || !detail) return;
 
       setLocationDetail(detail);
+      setThresholdAlert(detail.threshold_alert || null);
       if (detail.weather) {
         setLiveWeather(detail.weather);
       }
       if (detail.location) {
+        const syncedId = detail.location.id ?? locId;
+        setLocations((prev) =>
+          (prev || []).map((item) =>
+            item && item.id === syncedId ? mergeLocationDetail(item, detail) : item
+          )
+        );
         setSelectedLocation((prev) => {
           if (activeReqRef.current !== reqId) return prev;
-          return {
-            ...(prev || locObj || detail.location),
-            ...detail.location,
-            vegetation_index: detail.satellite?.vegetation_index ?? prev?.vegetation_index,
-            bare_soil_pct: detail.satellite?.bare_soil_pct ?? prev?.bare_soil_pct,
-            snow_cover_pct: detail.satellite?.snow_cover_pct ?? prev?.snow_cover_pct,
-            satellite_source: detail.satellite?.source ?? prev?.satellite_source,
-            fire_detected: detail.satellite?.fire_detected ?? prev?.fire_detected,
-            hazard_index: detail.prediction?.hazard_index ?? prev?.hazard_index,
-            risk_category: detail.prediction?.risk_category ?? prev?.risk_category,
-            key_risk_factors: detail.prediction?.key_risk_factors ?? prev?.key_risk_factors,
-            factor_of_safety: detail.prediction?.factor_of_safety ?? prev?.factor_of_safety,
-            model_uncertainty: detail.prediction?.model_uncertainty ?? prev?.model_uncertainty,
-            risk_source: detail.prediction?.status === 'DEGRADED' ? 'DEGRADED_SATELLITE' : (detail.prediction?.hazard_index != null ? 'LIVE_MODEL' : prev?.risk_source),
-            risk_note: detail.prediction?.reason || (detail.prediction?.hazard_index != null ? 'Model prediction' : prev?.risk_note),
-          };
+          return mergeLocationDetail(prev || locObj || detail.location, detail);
         });
       }
     } catch (err) {
@@ -282,7 +326,7 @@ export default function App() {
   const handleDistrictChange = (dist) => {
     setSelectedDistrict(dist);
     if (dist) {
-      const match = locations.find((l) => (l.district === dist || l.name.includes(dist)));
+      const match = findDistrictMatch(locations, selectedState, dist);
       if (match) handleSelectLocation(match);
     }
   };
@@ -292,18 +336,14 @@ export default function App() {
   const availableDistricts = activeStateObj ? activeStateObj.districts : [];
 
   // Filter locations based on cascade controls
-  const filteredLocations = (locations || []).filter((l) => {
-    if (!l) return false;
-    if (selectedState && l.state !== selectedState) return false;
-    if (selectedDistrict && l.district !== selectedDistrict) return false;
-    if (selectedRiskTier && !(l.risk_category || '').toLowerCase().includes(selectedRiskTier.toLowerCase())) return false;
-    return true;
+  const filteredLocations = filterLocationsList(locations, {
+    state: selectedState,
+    district: selectedDistrict,
+    riskTier: selectedRiskTier,
   });
 
-  // Counts for top cards
-  const highCount = (locations || []).filter((l) => (l?.risk_category || '') === 'High' || (l?.risk_category || '') === 'Critical').length;
-  const modCount = (locations || []).filter((l) => (l?.risk_category || '') === 'Moderate').length;
-  const lowCount = (locations || []).filter((l) => (l?.risk_category || '').includes('Low') || (l?.risk_category || '').includes('Plain')).length;
+  // Counts for top cards over filtered locations
+  const { highCount, modCount, lowCount } = computeRiskCounts(filteredLocations);
 
   return (
     <div className="flex min-h-screen bg-[#f1f5f9] text-slate-800">
@@ -412,6 +452,7 @@ export default function App() {
                   className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
                   <option value="">All Hazard Tiers</option>
+                  <option value="High+Critical">High &amp; Critical (≥60%)</option>
                   <option value="Critical">Critical Hazard (≥80%)</option>
                   <option value="High">High Hazard (60-79%)</option>
                   <option value="Moderate">Moderate Hazard (35-59%)</option>
@@ -437,14 +478,34 @@ export default function App() {
           {/* TAB 1: MAIN DASHBOARD */}
           {activeTab === 'dashboard' && (
             <>
+              {thresholdAlert?.breach && (
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-red-900 shadow-xs">
+                  <div className="flex items-center space-x-2.5 text-xs">
+                    <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0" />
+                    <div>
+                      <span className="font-bold uppercase tracking-wide mr-1.5">
+                        Threshold Breach ({thresholdAlert.level || thresholdAlert.severity || 'ALERT'}):
+                      </span>
+                      <span>{thresholdAlert.message}</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setActiveTab('alerts')}
+                    className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[11px] font-semibold flex-shrink-0"
+                  >
+                    View Alerts
+                  </button>
+                </div>
+              )}
+
               {/* Row 1: Stat Cards + Live Weather */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <StatCard
                   title="Total Districts / Sites"
-                  value={filteredLocations.length || locations.length}
-                  change="All India"
+                  value={filteredLocations.length}
+                  change={selectedState || selectedDistrict || selectedRiskTier ? 'Filtered' : 'All India'}
                   changeType="up"
-                  subtitle="28 States & 8 UTs"
+                  subtitle={selectedState || '28 States & 8 UTs'}
                   type="total"
                   onClick={() => setActiveTab('live-map')}
                 />
@@ -456,7 +517,7 @@ export default function App() {
                   subtitle="Himalayan & Ghats corridor"
                   type="high"
                   onClick={() => {
-                    setSelectedRiskTier('High');
+                    setSelectedRiskTier('High+Critical');
                     setActiveTab('live-map');
                   }}
                 />
@@ -524,7 +585,7 @@ export default function App() {
                     <LocationDetails
                       location={selectedLocation}
                       liveWeather={liveWeather}
-                      prediction={locationDetail?.prediction}
+                      prediction={locationDetail?.location?.id === selectedLocation?.id ? locationDetail?.prediction : null}
                       onClose={() => setSelectedLocation(null)}
                       onOpenAnalysis={() => setIsAnalysisOpen(true)}
                       onOpenSimulation={() => setIsSimulationOpen(true)}
@@ -561,7 +622,7 @@ export default function App() {
                   rainfallTrend={liveWeather?.rainfall_trend_7d}
                 />
                 <HighRiskTable
-                  locations={locations}
+                  locations={filteredLocations}
                   onSelectLocation={handleSelectLocation}
                   onViewAll={() => setActiveTab('live-map')}
                 />
@@ -603,7 +664,7 @@ export default function App() {
                   <LocationDetails
                     location={selectedLocation}
                     liveWeather={liveWeather}
-                    prediction={locationDetail?.prediction}
+                    prediction={locationDetail?.location?.id === selectedLocation?.id ? locationDetail?.prediction : null}
                     onClose={() => setSelectedLocation(null)}
                     onOpenAnalysis={() => setIsAnalysisOpen(true)}
                     onOpenSimulation={() => setIsSimulationOpen(true)}
@@ -627,11 +688,12 @@ export default function App() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setIsAnalysisOpen(true)}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5"
+                  disabled={!selectedLocation}
+                  onClick={() => selectedLocation && setIsAnalysisOpen(true)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5"
                 >
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Inspect Selected Location ({selectedLocation?.name})</span>
+                  <span>{selectedLocation ? `Inspect Selected Location (${selectedLocation.name})` : 'Select a Location First'}</span>
                 </button>
               </div>
 
@@ -667,10 +729,11 @@ export default function App() {
                     Test hypothetical extreme rainfall, slope modifications, and snowmelt triggers across any monitored district in India.
                   </p>
                   <button
-                    onClick={() => setIsSimulationOpen(true)}
-                    className="w-full mt-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all shadow-sm"
+                    disabled={!selectedLocation}
+                    onClick={() => selectedLocation && setIsSimulationOpen(true)}
+                    className="w-full mt-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition-all shadow-sm"
                   >
-                    <span>Launch Scenario Simulation Sandbox</span>
+                    <span>{selectedLocation ? 'Launch Scenario Simulation Sandbox' : 'Select a Location to Simulate'}</span>
                   </button>
                 </div>
               </div>
@@ -680,6 +743,21 @@ export default function App() {
           {/* TAB 4: WEATHER & FORECAST */}
           {activeTab === 'weather' && (
             <div className="space-y-5">
+              {selectedLocation && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <WeatherCard
+                    weather={liveWeather}
+                    locationName={`${selectedLocation.name}, ${selectedLocation.state}`}
+                  />
+                  <ForecastCard
+                    forecast={liveWeather?.forecast_5d}
+                  />
+                  <RainfallChart
+                    rainfallTrend={liveWeather?.rainfall_trend_7d}
+                  />
+                </div>
+              )}
+
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
                   <div>
@@ -690,7 +768,7 @@ export default function App() {
                       Live 24/7 ingestion via Open-Meteo API across monitored states and districts.
                     </p>
                   </div>
-                  <DataSourceTag source="Open-Meteo" />
+                  <DataSourceTag source={liveWeather?.source || 'Open-Meteo'} status={liveWeather?.status} />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
@@ -715,7 +793,9 @@ export default function App() {
                       </div>
                       <div className="mt-2 text-[10px] text-slate-400 flex justify-between">
                         <span>Elevation: {loc.elevation}m</span>
-                        <span className="font-semibold text-emerald-600">Open-Meteo Live</span>
+                        <span className={`font-semibold ${loc.rainfall_24h != null ? 'text-emerald-600' : 'text-slate-400'}`}>
+                          {loc.rainfall_24h != null ? 'Open-Meteo Live' : 'Click to Load Live'}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -830,10 +910,13 @@ export default function App() {
                 <button
                   onClick={() => {
                     if (selectedLocation?.id) {
+                      const hReqId = ++activeHistoryReqRef.current;
                       setHistoryLoading(true);
                       fetchHistory(selectedLocation.id, true).then((res) => {
-                        setHistoryData(res);
-                        setHistoryLoading(false);
+                        if (activeHistoryReqRef.current === hReqId) {
+                          setHistoryData(res);
+                          setHistoryLoading(false);
+                        }
                       });
                     }
                   }}
@@ -1008,6 +1091,37 @@ export default function App() {
                 </div>
               )}
 
+              {/* Optional Operator X-API-Key for protected admin endpoints */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="font-bold text-slate-800 block">Operator Admin Access (Optional X-API-Key)</span>
+                  <span className="text-[11px] text-slate-500">
+                    Required for RAM diagnostics and manual source triggers when ADMIN_API_KEY is enabled on the backend.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    value={adminKey}
+                    onChange={(e) => setAdminKey(e.target.value)}
+                    placeholder="Enter X-API-Key"
+                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  />
+                  <button
+                    onClick={() => loadSystemSettings(true, adminKey)}
+                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+
+              {memoryError && (
+                <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs">
+                  {memoryError}
+                </div>
+              )}
+
               {/* Memory & Model Diagnostics */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm space-y-1">
@@ -1090,10 +1204,15 @@ export default function App() {
                               disabled={triggeringSource === src.id}
                               onClick={async () => {
                                 setTriggeringSource(src.id);
-                                const res = await triggerSourceIngestion(src.id);
-                                setSourceMsg(res.ok ? `Triggered ${src.id}: ${res.data?.status || 'OK'}` : `Trigger ${src.id}: ${res.data?.detail || 'Failed'}`);
+                                const res = await triggerSourceIngestion(src.id, adminKey);
+                                const errMsg = res.status === 401
+                                  ? 'Unauthorized (401) — enter valid X-API-Key above'
+                                  : res.status === 503
+                                  ? 'Admin endpoints disabled on server (503)'
+                                  : (res.data?.detail || 'Failed');
+                                setSourceMsg(res.ok ? `Triggered ${src.id}: ${res.data?.status || 'OK'}` : `Trigger ${src.id}: ${errMsg}`);
                                 setTriggeringSource(null);
-                                loadSystemSettings(true);
+                                loadSystemSettings(true, adminKey);
                               }}
                               className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                             >
@@ -1124,7 +1243,7 @@ export default function App() {
 
       <ShapExplanationModal
         location={selectedLocation}
-        detailData={locationDetail}
+        detailData={locationDetail?.location?.id === selectedLocation?.id ? locationDetail : null}
         isOpen={isAnalysisOpen}
         onClose={() => setIsAnalysisOpen(false)}
       />

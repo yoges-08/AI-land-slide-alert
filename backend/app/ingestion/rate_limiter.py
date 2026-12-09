@@ -90,8 +90,18 @@ _LIMITERS: Dict[str, RateLimiter] = {
     "nasa_coolr": RateLimiter("nasa_coolr", daily_budget=5000, max_calls_per_second=1.0)
 }
 
+_LIMITER_ALIASES: Dict[str, str] = {
+    "nasa_gpm_imerg": "gpm_imerg",
+    "nasa_firms": "firms",
+    "insat_3d_qpe": "mosdac_insat3d_qpe",
+    "sentinel1": "copernicus_s1_sar",
+    "sentinel2": "copernicus_s2_optical",
+}
+
+
 def get_rate_limiter(source_id: str) -> RateLimiter:
     normalized_key = source_id.strip().lower()
-    if normalized_key not in _LIMITERS:
-        _LIMITERS[normalized_key] = RateLimiter(normalized_key, daily_budget=10000, max_calls_per_second=5.0)
-    return _LIMITERS[normalized_key]
+    canonical_key = _LIMITER_ALIASES.get(normalized_key, normalized_key)
+    if canonical_key not in _LIMITERS:
+        _LIMITERS[canonical_key] = RateLimiter(canonical_key, daily_budget=10000, max_calls_per_second=5.0)
+    return _LIMITERS[canonical_key]

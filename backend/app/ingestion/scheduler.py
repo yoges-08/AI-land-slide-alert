@@ -50,6 +50,7 @@ class IngestionScheduler:
         if self._scheduler is not None and self._scheduler.running:
             self._scheduler.shutdown(wait=wait)
             self._is_running = False
+            self._scheduler = None
             logger.info("[Scheduler] IngestionScheduler stopped.")
 
     def schedule_all_active(self) -> int:

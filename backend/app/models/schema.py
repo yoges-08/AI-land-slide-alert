@@ -226,6 +226,14 @@ class AssistantChatRequest(BaseModel):
     current_location: Optional[Dict[str, Any]] = None
     history: Optional[List[Dict[str, str]]] = Field(default_factory=list)
 
+    @field_validator("message")
+    @classmethod
+    def _validate_message(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Message cannot be empty or whitespace-only")
+        return stripped
+
 
 class AssistantChatResponse(BaseModel):
     reply: str

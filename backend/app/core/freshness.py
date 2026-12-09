@@ -18,12 +18,23 @@ NO_DATA = "NO_DATA"
 
 def _canonical_source_key(source_key: str) -> str:
     key = (source_key or "").strip().lower()
-    return SOURCE_ID_ALIASES.get(key, key)
+    if key in SOURCE_ID_ALIASES:
+        return SOURCE_ID_ALIASES[key]
+    if key in SOURCE_CADENCE:
+        return key
+    normalized = key.replace("-", "_")
+    return SOURCE_ID_ALIASES.get(normalized, normalized)
 
 
 def utcnow() -> datetime:
     """Timezone-aware UTC. Never datetime.utcnow()."""
     return datetime.now(timezone.utc)
+
+
+def _to_utc_aware(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def freshness_tier(source_key: str, observed_at: Optional[datetime],
@@ -39,9 +50,9 @@ def freshness_tier(source_key: str, observed_at: Optional[datetime],
     cfg = SOURCE_CADENCE.get(_canonical_source_key(source_key))
     if cfg is None:
         return NO_DATA
-    if observed_at.tzinfo is None:
-        observed_at = observed_at.replace(tzinfo=timezone.utc)
-    age = ((now or utcnow()) - observed_at).total_seconds()
+    obs_utc = _to_utc_aware(observed_at)
+    ref_utc = _to_utc_aware(now) if now is not None else utcnow()
+    age = (ref_utc - obs_utc).total_seconds()
     cadence = cfg["cadence_s"]
     if age <= cadence * FRESHNESS_MULTIPLIERS["FRESH"]:
         return FRESH

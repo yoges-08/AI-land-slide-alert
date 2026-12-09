@@ -68,11 +68,15 @@ class UsgsEarthquakeSource(BaseSource):
         for feat in features:
             props = feat.get("properties", {}) or {}
             geom = feat.get("geometry", {}) or {}
-            coords = geom.get("coordinates", [0, 0, 0])
+            coords = geom.get("coordinates") or []
 
-            lon = coords[0] if len(coords) > 0 else 0.0
-            lat = coords[1] if len(coords) > 1 else 0.0
-            depth = coords[2] if len(coords) > 2 else 0.0
+            lon_raw = coords[0] if len(coords) > 0 else None
+            lat_raw = coords[1] if len(coords) > 1 else None
+            if lat_raw is None or lon_raw is None:
+                continue
+            lon = float(lon_raw)
+            lat = float(lat_raw)
+            depth = coords[2] if len(coords) > 2 else None
 
             # Filter events in South Asia / India bounding box (approx lat 5-40, lon 65-100) or global >= 4.5
             mag = props.get("mag")
@@ -93,10 +97,10 @@ class UsgsEarthquakeSource(BaseSource):
                 "event_type": "EARTHQUAKE",
                 "magnitude": float(mag) if mag is not None else None,
                 "magnitude_type": props.get("magType", "ml"),
-                "depth_km": float(depth),
+                "depth_km": float(depth) if depth is not None else None,
                 "place": props.get("place", "Unknown"),
-                "latitude": float(lat),
-                "longitude": float(lon),
+                "latitude": lat,
+                "longitude": lon,
                 "event_time": event_time,
                 "status": props.get("status", "reviewed"),
                 "is_regional_trigger": is_south_asia,
@@ -111,17 +115,23 @@ class UsgsEarthquakeSource(BaseSource):
         from backend.app.models.db_models import HazardEvent
 
         stored = 0
+        pending_by_id: Dict[str, HazardEvent] = {}
         for rec in records:
             evt_id = str(rec.get("event_id") or "")[:50]
             if not evt_id:
                 continue
-            existing = db.query(HazardEvent).filter(HazardEvent.id == evt_id).first()
+            existing = pending_by_id.get(evt_id)
+            if existing is None:
+                existing = db.query(HazardEvent).filter(HazardEvent.id == evt_id).first()
             if existing:
                 existing.magnitude = rec.get("magnitude")
                 existing.depth_km = rec.get("depth_km")
                 existing.event_time = rec.get("event_time") or utcnow()
+                existing.latitude = float(rec.get("latitude", existing.latitude))
+                existing.longitude = float(rec.get("longitude", existing.longitude))
+                pending_by_id[evt_id] = existing
             else:
-                db.add(HazardEvent(
+                evt = HazardEvent(
                     id=evt_id,
                     hazard_type="EARTHQUAKE",
                     event_time=rec.get("event_time") or utcnow(),
@@ -131,7 +141,9 @@ class UsgsEarthquakeSource(BaseSource):
                     longitude=float(rec.get("longitude", 0.0)),
                     source=self.source_id,
                     disclosure="USGS FDSN real-time feed (detection only, not prediction).",
-                ))
+                )
+                db.add(evt)
+                pending_by_id[evt_id] = evt
             stored += 1
         db.commit()
         return stored

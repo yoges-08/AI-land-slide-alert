@@ -7,6 +7,7 @@ with 30-minute in-memory caching and graceful fallback.
 """
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
@@ -14,7 +15,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from backend.app.core.config import settings
-from backend.app.core.freshness import no_data, utcnow
+from backend.app.core.freshness import freshness_tier, no_data, utcnow
 from backend.app.core.mode import is_demo
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,17 @@ _CDSE_TOKEN: Optional[str] = None
 _CDSE_TOKEN_EXPIRY: float = 0.0
 
 
+def _finite_float(val: Any) -> Optional[float]:
+    """Convert val to a finite float, returning None for None/NaN/Inf/non-numeric."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 async def _get_cdse_token() -> Optional[str]:
     """Fetch or reuse cached Copernicus CDSE OAuth2 client_credentials token."""
     global _CDSE_TOKEN, _CDSE_TOKEN_EXPIRY
@@ -244,8 +256,8 @@ function evaluatePixel(sample) {
         ndvi_stats = outputs.get("B0", {})
         bare_stats = outputs.get("B1", {})
 
-        ndvi_val = ndvi_stats.get("stats", {}).get("mean")
-        bare_pct = bare_stats.get("stats", {}).get("mean")
+        ndvi_val = _finite_float(ndvi_stats.get("stats", {}).get("mean"))
+        bare_pct = _finite_float(bare_stats.get("stats", {}).get("mean"))
 
         if ndvi_val is None and bare_pct is None:
             return None
@@ -339,8 +351,8 @@ function evaluatePixel(sample) {
         vv_stats = outputs.get("B0", {})
         vh_stats = outputs.get("B1", {})
 
-        vv_mean = vv_stats.get("stats", {}).get("mean")
-        vh_mean = vh_stats.get("stats", {}).get("mean")
+        vv_mean = _finite_float(vv_stats.get("stats", {}).get("mean"))
+        vh_mean = _finite_float(vh_stats.get("stats", {}).get("mean"))
 
         if vv_mean is None:
             return None
@@ -355,7 +367,7 @@ function evaluatePixel(sample) {
             "snow_cover_pct": round(snow_pct, 1) if snow_pct is not None else None,
             "snowmelt_rate": None,
             "vv_backscatter_db": round(vv_mean, 2),
-            "vh_backscatter_db": round(vh_mean, 2) if vh_mean else None,
+            "vh_backscatter_db": round(vh_mean, 2) if vh_mean is not None else None,
             "source": "Copernicus Sentinel-1 GRD",
             "observed_at": latest.get("interval", {}).get("to"),
         }
@@ -378,7 +390,10 @@ async def _fetch_nasa_firms_fire(lat: float, lon: float) -> Optional[bool]:
         client = await _get_sat_http_client()
         resp = await client.get(url)
         if resp.status_code == 200:
-            lines = resp.text.strip().split("\n")
+            lines = [ln.strip() for ln in resp.text.strip().splitlines() if ln.strip()]
+            if not lines or not lines[0].lower().startswith("latitude,longitude"):
+                logger.warning("FIRMS returned unexpected HTTP 200 payload: %s", resp.text[:120])
+                return None
             return len(lines) > 1
     except Exception as exc:
         logger.debug("FIRMS fetch skipped: %s", exc)
@@ -418,10 +433,12 @@ async def _fetch_bhoonidhi_token() -> Optional[str]:
         if resp.status_code == 200:
             data = resp.json()
             token = data.get("access_token") or data.get("token")
-            expires_in = data.get("expires_in", 3600)
+            expires_in = _finite_float(data.get("expires_in"))
+            if expires_in is None or expires_in <= 0:
+                expires_in = 3600.0
             if token:
                 _BHOONIDHI_TOKEN = token
-                _BHOONIDHI_TOKEN_EXPIRY = now + float(expires_in) - 60.0
+                _BHOONIDHI_TOKEN_EXPIRY = now + max(60.0, expires_in - 60.0)
                 return token
         logger.debug("Bhoonidhi token endpoint returned HTTP %d", resp.status_code)
     except Exception as exc:
@@ -536,23 +553,48 @@ async def get_satellite_observation(location: dict) -> Dict[str, Any]:
         if bhoonidhi:
             source_parts.append(f"ISRO Bhoonidhi ({bhoonidhi.get('satellite', 'EO')})")
         if sentinel2:
-            source_parts.append("Sentinel-2 L2A")
+            source_parts.append("Copernicus Sentinel-2 L2A")
         if sentinel1:
-            source_parts.append("Sentinel-1 SAR")
+            source_parts.append("Copernicus Sentinel-1 SAR")
         if fire is not None:
             source_parts.append("NASA FIRMS")
 
-        primary_source = "ISRO Bhoonidhi + Copernicus" if bhoonidhi else (
-            f"Copernicus {(' + '.join(source_parts)) if source_parts else 'Sentinel'}"
+        primary_source = " + ".join(source_parts)
+
+        tier_order = {"FRESH": 0, "RECENT": 1, "AGING": 2, "STALE": 3}
+        computed_tiers: list[str] = []
+        for cadence_key, ts_str in (
+            ("resourcesat_liss", (bhoonidhi or {}).get("acquisition_date")),
+            ("sentinel2", (sentinel2 or {}).get("observed_at")),
+            ("sentinel1", (sentinel1 or {}).get("observed_at")),
+        ):
+            if isinstance(ts_str, str) and ts_str.strip():
+                try:
+                    obs_dt = datetime.fromisoformat(ts_str.strip().replace("Z", "+00:00"))
+                    tier_val = freshness_tier(cadence_key, obs_dt)
+                    if tier_val in tier_order:
+                        computed_tiers.append(tier_val)
+                except ValueError:
+                    pass
+
+        sat_status = (
+            min(computed_tiers, key=lambda t: tier_order[t])
+            if computed_tiers
+            else "RECENT"
+        )
+        observed_at_val = (
+            (bhoonidhi or {}).get("acquisition_date")
+            or (sentinel2 or sentinel1 or {}).get("observed_at")
+            or utcnow().isoformat()
         )
 
         result = {
             "data_status": {
-                "status": "FRESH" if (bhoonidhi or sentinel2 or sentinel1) else "RECENT",
+                "status": sat_status,
                 "source": "isro_bhoonidhi" if bhoonidhi else ("copernicus_sentinel" if (sentinel2 or sentinel1) else "nasa_firms"),
-                "observed_at": (bhoonidhi or {}).get("acquisition_date") or (sentinel2 or sentinel1 or {}).get("observed_at") or utcnow().isoformat(),
+                "observed_at": observed_at_val,
             },
-            "status": "FRESH" if (bhoonidhi or sentinel2 or sentinel1) else "RECENT",
+            "status": sat_status,
             "source": primary_source,
             "snow_cover_pct": (sentinel1 or {}).get("snow_cover_pct"),
             "snowmelt_rate": (sentinel1 or {}).get("snowmelt_rate"),
@@ -562,7 +604,7 @@ async def get_satellite_observation(location: dict) -> Dict[str, Any]:
             "flood_extent_flag": (sentinel1 or {}).get("flood_extent_flag"),
             "fire_detected": fire,
             "bhoonidhi_scene": bhoonidhi,
-            "last_updated": (bhoonidhi or {}).get("acquisition_date") or (sentinel2 or sentinel1 or {}).get("observed_at") or utcnow().isoformat(),
+            "last_updated": observed_at_val,
             "pending_sources": PENDING_INDEX_LAYERS,
         }
         _SAT_CACHE[cache_key] = (now_ts, result)

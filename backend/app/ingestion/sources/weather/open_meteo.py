@@ -16,9 +16,10 @@ from backend.app.core.config import settings
 from backend.app.core.freshness import utcnow
 from backend.app.ingestion.base import (
     BaseSource, IngestionError, RateLimitExceededError, SourceFetchError, SourceValidationError,
+    parse_iso_utc,
 )
 from backend.app.services.weather_service import (
-    OPEN_METEO_URL, parse_open_meteo_response, _parse_iso,
+    IST, OPEN_METEO_URL, parse_open_meteo_response, _parse_iso,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,23 +56,11 @@ class OpenMeteoSource(BaseSource):
         elif district_id is None:
             district_id = 266
 
-        params = {
-            "latitude": lat,
-            "longitude": lon,
-            "current": ["temperature_2m", "relative_humidity_2m", "precipitation",
-                        "rain", "weather_code", "wind_speed_10m"],
-            "hourly": ["precipitation", "rain"],
-            "daily": ["weather_code", "temperature_2m_max", "temperature_2m_min",
-                      "precipitation_sum", "precipitation_probability_max"],
-            "timezone": "Asia/Kolkata",
-            "past_days": 6,
-            "forecast_days": 6,
-        }
-
-        # Reuse shared live weather cache when fresh to conserve quota and avoid 429
+        # Route all live calls through weather_service so cache, semaphore, rate limiter,
+        # and 429 cooldown are never bypassed or amplified across retries.
         from backend.app.services.weather_service import fetch_live_weather
         live = await fetch_live_weather(lat, lon)
-        if live.get("status") in ("FRESH", "RECENT") and live.get("observed"):
+        if live.get("status") != "OFFLINE" and live.get("observed"):
             obs = live["observed"]
             return {
                 "observation_time": obs.get("observed_at") or utcnow().isoformat(),
@@ -87,21 +76,11 @@ class OpenMeteoSource(BaseSource):
                 }],
             }
 
-        try:
-            async with httpx.AsyncClient(timeout=settings.OPEN_METEO_TIMEOUT_S) as client:
-                response = await client.get(self.api_endpoint, params=params)
-                if response.status_code == 200:
-                    data = response.json()
-                    data["_meta"] = {"district_id": district_id, "lat": lat, "lon": lon}
-                    return data
-                elif response.status_code == 429:
-                    raise RateLimitExceededError("Open-Meteo daily request quota or burst rate limit exceeded (429)")
-                else:
-                    raise SourceFetchError(f"Open-Meteo returned HTTP {response.status_code}")
-        except Exception as exc:
-            if isinstance(exc, IngestionError):
-                raise
-            raise SourceFetchError(f"Open-Meteo request failed: {type(exc).__name__} - {str(exc)}") from exc
+        reason = (live.get("data_status") or {}).get("reason") or "Open-Meteo unavailable"
+        reason_lower = reason.lower()
+        if any(tok in reason_lower for tok in ("429", "rate-limit", "rate limit", "cooldown", "budget")):
+            raise RateLimitExceededError(reason)
+        raise SourceFetchError(reason)
 
     def validate(self, raw_data: Any) -> bool:
         """Validate Open-Meteo payload structure."""
@@ -118,8 +97,7 @@ class OpenMeteoSource(BaseSource):
 
         # If payload was already prepared as a batch list of measurements
         if "measurements" in raw_data:
-            obs_time_str = raw_data.get("observation_time", utcnow().isoformat())
-            obs_time = datetime.fromisoformat(obs_time_str.replace("Z", "+00:00")) if isinstance(obs_time_str, str) else obs_time_str
+            obs_time = parse_iso_utc(raw_data.get("observation_time") or utcnow(), self.source_id)
             records = []
             for item in raw_data["measurements"]:
                 records.append({
@@ -138,7 +116,7 @@ class OpenMeteoSource(BaseSource):
             return records
 
         meta = raw_data.get("_meta", {})
-        district_id = meta.get("district_id", 1)
+        district_id = meta.get("district_id", 266)
         lat = meta.get("lat", raw_data.get("latitude", 0.0))
         lon = meta.get("lon", raw_data.get("longitude", 0.0))
 
@@ -148,8 +126,7 @@ class OpenMeteoSource(BaseSource):
 
         records = []
         if obs:
-            obs_time_str = obs.get("observed_at")
-            obs_time = datetime.fromisoformat(obs_time_str) if obs_time_str else utcnow()
+            obs_time = parse_iso_utc(obs.get("observed_at") or utcnow(), self.source_id)
             records.append({
                 "district_id": int(district_id),
                 "source_id": self.source_id,
@@ -164,13 +141,16 @@ class OpenMeteoSource(BaseSource):
                 "is_forecast": False,
             })
 
-        # Process future forecast days
+        # Process future forecast days (daily_time strings are Asia/Kolkata local dates)
         forecast_days = forecast_block.get("days", [])
         for fday in forecast_days:
             fdate_str = fday.get("date")
             if not fdate_str:
                 continue
-            ftime = datetime.fromisoformat(fdate_str).replace(tzinfo=timezone.utc)
+            fdt = datetime.fromisoformat(fdate_str)
+            if fdt.tzinfo is None:
+                fdt = fdt.replace(tzinfo=IST)
+            ftime = fdt.astimezone(timezone.utc)
             records.append({
                 "district_id": int(district_id),
                 "source_id": self.source_id,
