@@ -158,3 +158,64 @@ def test_store_observations_batch_dedup_utc_normalization_and_asi_update(isolate
     assert len(rows_after) == 1
     assert rows_after[0].rainfall_24h_mm == 30.0
     assert rows_after[0].antecedent_saturation_index == 24.5
+
+
+@pytest.mark.asyncio
+async def test_base_source_run_cycle_rolls_back_on_commit_error(isolated_db):
+    """If store() fails during db.commit(), run_cycle() must rollback before update_health()."""
+    from backend.app.ingestion.base import BaseSource, RateLimitExceededError
+    from backend.app.models.db_models import SourceHealth
+
+    class BrokenCommitSource(BaseSource):
+        source_id = "BROKEN_COMMIT_SRC"
+        name = "Broken Commit Source"
+        provider = "Test"
+        cadence_minutes = 60
+        licence = "Test"
+
+        async def fetch(self, **kwargs):
+            return [{"district_id": 999999}]
+
+        def normalize(self, raw_data):
+            return raw_data
+
+        def store(self, records, db):
+            # Trigger IntegrityError by inserting duplicate PK on DataSource
+            db.add(DataSource(id="OPEN_METEO", name="dup", provider="dup", cadence_minutes=1, licence="x"))
+            db.commit()
+            return 1
+
+    src = BrokenCommitSource()
+    res = await src.run_cycle(db=isolated_db)
+    assert res["success"] is False
+    assert res["status"] == "OFFLINE"
+
+    health = isolated_db.query(SourceHealth).filter(SourceHealth.source_id == "BROKEN_COMMIT_SRC").first()
+    assert health is not None
+    assert health.consecutive_failures == 1
+
+    class RateLimitedFetchSource(BaseSource):
+        source_id = "RATE_LIMITED_FETCH_SRC"
+        name = "RL Source"
+        provider = "Test"
+        cadence_minutes = 60
+        licence = "Test"
+        max_retries = 3
+        retry_backoff_base_s = 0.01
+
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+
+        async def fetch(self, **kwargs):
+            self.attempts += 1
+            raise RateLimitExceededError("HTTP 429 cooldown")
+
+        def normalize(self, raw_data):
+            return []
+
+    rl_src = RateLimitedFetchSource()
+    rl_res = await rl_src.run_cycle(db=isolated_db)
+    assert rl_src.attempts == 1
+    assert rl_res["success"] is False
+    assert rl_res["status"] == "RATE_LIMITED"

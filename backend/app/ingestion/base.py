@@ -187,6 +187,10 @@ class BaseSource(abc.ABC):
                     logger.debug("[Ingestion:%s] Fetch attempt %d/%d", self.source_id, attempt, self.max_retries)
                     raw_data = await self.fetch(**kwargs)
                     break
+                except RateLimitExceededError as ex:
+                    last_fetch_error = ex
+                    logger.warning("[Ingestion:%s] Rate limit exceeded during fetch: %s", self.source_id, str(ex))
+                    break
                 except Exception as ex:
                     last_fetch_error = ex
                     logger.warning(
@@ -198,6 +202,8 @@ class BaseSource(abc.ABC):
                         await asyncio.sleep(backoff)
 
             if raw_data is None and last_fetch_error is not None:
+                if isinstance(last_fetch_error, RateLimitExceededError):
+                    raise last_fetch_error
                 raise SourceFetchError(f"Failed after {self.max_retries} attempts: {str(last_fetch_error)}")
 
             # 3. Validation
@@ -228,6 +234,29 @@ class BaseSource(abc.ABC):
                 self.source_id, stored_count, latency_ms
             )
 
+        except RateLimitExceededError as err:
+            latency_ms = (time.perf_counter() - start_time) * 1000.0
+            error_msg = str(err)
+            cycle_result["success"] = False
+            cycle_result["latency_ms"] = round(latency_ms, 2)
+            cycle_result["error"] = error_msg
+            cycle_result["status"] = "RATE_LIMITED"
+
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+            logger.warning("[Ingestion:%s] Rate-limited during cycle: %s", self.source_id, error_msg)
+            self.update_health(
+                db=db,
+                is_success=False,
+                latency_ms=latency_ms,
+                last_attempt_status="RATE_LIMIT_EXCEEDED",
+                target_status="DEGRADED",
+                error_message=error_msg
+            )
+
         except Exception as err:
             latency_ms = (time.perf_counter() - start_time) * 1000.0
             error_msg = str(err)
@@ -235,6 +264,11 @@ class BaseSource(abc.ABC):
             cycle_result["latency_ms"] = round(latency_ms, 2)
             cycle_result["error"] = error_msg
             cycle_result["status"] = "OFFLINE"
+
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
             logger.error("[Ingestion:%s] Cycle failed: %s", self.source_id, error_msg, exc_info=True)
             self.update_health(
