@@ -44,11 +44,13 @@ def plan_evacuation_route(location: Dict[str, Any]) -> Dict[str, Any]:
     Ensures local safe assembly bases and NDRF staging points exist for every district.
     """
     shelters = _load_shelters()
-    orig_lat = float(location.get("latitude", 27.33))
-    orig_lon = float(location.get("longitude", 88.61))
-    loc_name = location.get("name", "Target Sector")
-    loc_district = location.get("district", loc_name)
-    loc_state = location.get("state", "India")
+    raw_lat = location.get("latitude")
+    raw_lon = location.get("longitude")
+    orig_lat = float(raw_lat) if raw_lat is not None else 27.33
+    orig_lon = float(raw_lon) if raw_lon is not None else 88.61
+    loc_name = location.get("name") or "Target Sector"
+    loc_district = location.get("district") or loc_name
+    loc_state = location.get("state") or "India"
 
     # Sort shelters by distance
     sorted_shelters = []

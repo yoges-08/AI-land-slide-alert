@@ -228,6 +228,29 @@ def test_simulate_interactive_marks_output_uncalibrated_while_keeping_contract_k
     assert "not a probability" in res["index_note"].lower()
 
 
+# ---------------------------------------------------------------------------
+# Bug 7: evacuation_service crashes when location["district"] / name / state is None
+# ---------------------------------------------------------------------------
+
+
+def test_plan_evacuation_route_handles_none_district_and_metadata():
+    plan = evacuation_service.plan_evacuation_route(
+        {
+            "id": 999,
+            "name": "Remote Ridge Sector",
+            "district": None,
+            "state": None,
+            "latitude": 26.0,
+            "longitude": 92.0,
+        }
+    )
+    assert plan["location"]["district"] == "Remote Ridge Sector"
+    assert plan["location"]["state"] == "India"
+    assert plan["target_shelter"]["district"] == "Remote Ridge Sector"
+    assert "none" not in plan["target_shelter"]["id"].lower()
+
+
+
 
 
 
