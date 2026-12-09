@@ -226,4 +226,16 @@ def test_evaluate_threshold_breach_handles_none_risk_and_reconciled_keys():
     assert res_nan["breach"] is False
 
 
+def test_freshness_tier_handles_naive_now_and_open_meteo_alias():
+    """freshness_tier must not crash when `now` is naive and must resolve 'Open-Meteo'."""
+    obs_aware = datetime(2026, 9, 19, 11, 30, tzinfo=timezone.utc)
+    now_naive = datetime(2026, 9, 19, 12, 0)
+    assert freshness.freshness_tier("open_meteo", obs_aware, now=now_naive) == freshness.FRESH
+    assert freshness.freshness_tier("Open-Meteo", obs_aware, now=now_naive) == freshness.FRESH
+
+    # Unknown sources still yield NO_DATA
+    assert freshness.freshness_tier("unknown_source", obs_aware, now=now_naive) == freshness.NO_DATA
+
+
+
 
