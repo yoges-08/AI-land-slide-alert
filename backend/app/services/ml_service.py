@@ -241,7 +241,7 @@ def compute_geotechnical_fos(features: Dict[str, Any], ml_hazard_index: float) -
 
 def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Executes inference pipeline and computes SHAP feature importance breakdown.
+    Executes uncalibrated hazard-index inference pipeline and computes SHAP feature attribution breakdown.
     """
     global _FLOOD_MODEL
     load_ml_assets()
@@ -441,10 +441,12 @@ def simulate_interactive(
     base_location: Dict[str, Any] = None
 ) -> Dict[str, Any]:
     """
-    Evaluates what-if scenario across 6 core multi-hazard sliders.
-    Uses coupled geotechnical slope stability mechanics and pore-water pressure physics.
+    Evaluates a hypothetical what-if scenario across 6 multi-hazard sliders.
+    Returns an uncalibrated unitless hazard index on [0, 1] (retained under the
+    legacy 'probability' key for API contract compatibility) and term-level
+    heuristic contributions.
     """
-    # Geotechnical multi-hazard physics formulation
+    # Geotechnical multi-hazard heuristic formulation
     slope_factor = min(1.0, max(0.0, (slope - 5.0) / 42.0))
     rain_load = min(1.0, (rainfall_intensity * ((duration / 24.0) ** 0.5)) / 260.0)
     soil_factor = min(1.0, max(0.0, (soil_moisture - 15.0) / 80.0))
@@ -455,18 +457,20 @@ def simulate_interactive(
     veg_protection = (vegetation_cover / 100.0) * 0.22
 
     raw_hazard = (slope_factor * 0.32) + (rain_load * 0.30) + (soil_factor * 0.15) + pore_pressure_coupling + seismic_factor - veg_protection
-    hazard_prob = round(min(0.98, max(0.02, raw_hazard)), 3)
+    if not math.isfinite(raw_hazard):
+        raise ValueError(f"Non-finite interactive simulation input produced {raw_hazard!r}")
+    hazard_index = round(min(0.98, max(0.02, raw_hazard)), 3)
 
-    if hazard_prob >= 0.80:
+    if hazard_index >= 0.80:
         risk_level = "Critical"
-    elif hazard_prob >= 0.60:
+    elif hazard_index >= 0.60:
         risk_level = "High"
-    elif hazard_prob >= 0.35:
+    elif hazard_index >= 0.35:
         risk_level = "Moderate"
     else:
         risk_level = "Low"
 
-    # SHAP / Contribution breakdown
+    # Heuristic term contribution breakdown (legacy 'shap_values' key; not TreeSHAP)
     rain_contrib = round(rain_load * 0.30 + (pore_pressure_coupling * 0.5), 3)
     soil_contrib = round(soil_factor * 0.15 + (pore_pressure_coupling * 0.5), 3)
     slope_contrib = round(slope_factor * 0.32, 3)
@@ -529,10 +533,12 @@ def simulate_interactive(
     ]
 
     return {
-        "probability": hazard_prob,
-        "hazard_index": hazard_prob,
+        "probability": hazard_index,
+        "hazard_index": hazard_index,
         "risk_level": risk_level,
         "risk_category": risk_level,
+        "calibration": "UNCALIBRATED",
+        "index_note": "Unitless heuristic hazard index on [0,1]. NOT a probability or validated forecast.",
         "shap_values": shap_values,
         "contributions": contributions
     }

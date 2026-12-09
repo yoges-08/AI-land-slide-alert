@@ -209,5 +209,25 @@ def test_predict_risk_handles_3d_1d_and_nan_shap_values(monkeypatch):
     assert res1d["shap_values"]["rainfall_24h"] == 0.77
 
 
+# ---------------------------------------------------------------------------
+# Bug 6: Uncalibrated hazard index wording in simulate_interactive & ml_service
+# ---------------------------------------------------------------------------
+
+
+def test_simulate_interactive_marks_output_uncalibrated_while_keeping_contract_keys():
+    res = ml_service.simulate_interactive(
+        rainfall_intensity=120.0,
+        soil_moisture=75.0,
+        slope=35.0,
+        earthquake_magnitude=2.5,
+        vegetation_cover=30.0,
+        duration=24.0,
+    )
+    assert res["probability"] == res["hazard_index"]
+    assert res["calibration"] == "UNCALIBRATED"
+    assert "not a probability" in res["index_note"].lower()
+
+
+
 
 
