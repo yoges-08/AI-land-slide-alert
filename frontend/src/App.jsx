@@ -103,8 +103,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [isAiAssistantOpen]);
 
-  // Active request ref to prevent race conditions during rapid district switching
+  // Active request refs to prevent race conditions during rapid district switching
   const activeReqRef = useRef(0);
+  const activeHistoryReqRef = useRef(0);
 
   // Initial Load and Reconnect
   const loadAllData = async (forceRefresh = false) => {
@@ -186,13 +187,29 @@ export default function App() {
 
   // Load Historical Data tab when active or location changes
   useEffect(() => {
-    if (activeTab === 'history' && selectedLocation?.id) {
-      setHistoryLoading(true);
-      fetchHistory(selectedLocation.id).then((res) => {
-        setHistoryData(res);
-        setHistoryLoading(false);
-      });
+    setHistoryData(null);
+    if (activeTab !== 'history' || !selectedLocation?.id) {
+      setHistoryLoading(false);
+      return;
     }
+    let cancelled = false;
+    const hReqId = ++activeHistoryReqRef.current;
+    setHistoryLoading(true);
+    fetchHistory(selectedLocation.id)
+      .then((res) => {
+        if (!cancelled && activeHistoryReqRef.current === hReqId) {
+          setHistoryData(res);
+          setHistoryLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && activeHistoryReqRef.current === hReqId) {
+          setHistoryLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab, selectedLocation?.id]);
 
   // Load Settings / System Diagnostics tab when active
@@ -217,6 +234,12 @@ export default function App() {
     const reqId = ++activeReqRef.current;
     const targetLoc = locObj || (locations || []).find((l) => l && l.id === locId);
     if (!targetLoc) return;
+
+    setLocationDetail(null);
+    setLiveWeather(null);
+    setHistoryData(null);
+    setEvacuationRoute(null);
+    setSafeShelters([]);
 
     // Fast-path: Instantly fetch direct weather (<250ms) to update forecast and rainfall charts
     if (targetLoc.latitude && targetLoc.longitude) {
@@ -524,7 +547,7 @@ export default function App() {
                     <LocationDetails
                       location={selectedLocation}
                       liveWeather={liveWeather}
-                      prediction={locationDetail?.prediction}
+                      prediction={locationDetail?.location?.id === selectedLocation?.id ? locationDetail?.prediction : null}
                       onClose={() => setSelectedLocation(null)}
                       onOpenAnalysis={() => setIsAnalysisOpen(true)}
                       onOpenSimulation={() => setIsSimulationOpen(true)}
@@ -603,7 +626,7 @@ export default function App() {
                   <LocationDetails
                     location={selectedLocation}
                     liveWeather={liveWeather}
-                    prediction={locationDetail?.prediction}
+                    prediction={locationDetail?.location?.id === selectedLocation?.id ? locationDetail?.prediction : null}
                     onClose={() => setSelectedLocation(null)}
                     onOpenAnalysis={() => setIsAnalysisOpen(true)}
                     onOpenSimulation={() => setIsSimulationOpen(true)}
@@ -830,10 +853,13 @@ export default function App() {
                 <button
                   onClick={() => {
                     if (selectedLocation?.id) {
+                      const hReqId = ++activeHistoryReqRef.current;
                       setHistoryLoading(true);
                       fetchHistory(selectedLocation.id, true).then((res) => {
-                        setHistoryData(res);
-                        setHistoryLoading(false);
+                        if (activeHistoryReqRef.current === hReqId) {
+                          setHistoryData(res);
+                          setHistoryLoading(false);
+                        }
                       });
                     }
                   }}
@@ -1124,7 +1150,7 @@ export default function App() {
 
       <ShapExplanationModal
         location={selectedLocation}
-        detailData={locationDetail}
+        detailData={locationDetail?.location?.id === selectedLocation?.id ? locationDetail : null}
         isOpen={isAnalysisOpen}
         onClose={() => setIsAnalysisOpen(false)}
       />

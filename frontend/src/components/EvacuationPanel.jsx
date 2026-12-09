@@ -28,15 +28,23 @@ export default function EvacuationPanel({
   const [selectedRouteType, setSelectedRouteType] = useState('primary'); // 'primary' | 'alternative'
   const [copied, setCopied] = useState(false);
 
+  const locKey = location?.id ?? location?.district ?? location?.name;
+
   useEffect(() => {
-    if (!location) return;
+    if (!locKey) return;
 
     let isMounted = true;
     setLoading(true);
+    setPlanData(null);
+    setSelectedRouteType('primary');
+    if (onRouteSelected) {
+      onRouteSelected(null, []);
+    }
 
     const loadPlan = async () => {
-      const data = await fetchEvacuationPlan(location.id || location.district || location.name);
-      if (isMounted && data) {
+      const data = await fetchEvacuationPlan(locKey);
+      if (!isMounted) return;
+      if (data) {
         setPlanData(data);
         if (onRouteSelected) {
           onRouteSelected(
@@ -44,8 +52,10 @@ export default function EvacuationPanel({
             data.available_shelters || (data.target_shelter ? [data.target_shelter] : [])
           );
         }
+      } else {
+        setPlanData(null);
       }
-      if (isMounted) setLoading(false);
+      setLoading(false);
     };
 
     loadPlan();
@@ -53,7 +63,7 @@ export default function EvacuationPanel({
     return () => {
       isMounted = false;
     };
-  }, [location]);
+  }, [locKey]);
 
   const handleToggleRoute = (type) => {
     setSelectedRouteType(type);
