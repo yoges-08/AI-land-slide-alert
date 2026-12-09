@@ -157,3 +157,73 @@ def test_db_alert_after_cooldown_deactivates_superseded_active_alert():
         alert_service.reset_alerts()
 
 
+@pytest.mark.parametrize("bad_status", ["STALE", "OFFLINE", "NO_DATA"])
+def test_evaluate_threshold_breach_refuses_stale_offline_nodata_weather(bad_status):
+    """Stale/offline/no_data telemetry with cached rainfall must NOT trigger threshold alerts."""
+    res_top = alert_service.evaluate_threshold_breach(
+        {"id": 266, "name": "Gangtok", "state": "Sikkim"},
+        {
+            "status": bad_status,
+            "source": "Open-Meteo",
+            "observed": {"rainfall_24h": 150.0, "observed_at": "2026-12-01T00:00:00+00:00"},
+        },
+        {"hazard_index": 0.90},
+    )
+    assert res_top["evaluated"] is False
+    assert res_top["breach"] is False
+
+    res_nested = alert_service.evaluate_threshold_breach(
+        {"id": 266, "name": "Gangtok", "state": "Sikkim"},
+        {
+            "data_status": {"status": bad_status},
+            "observed": {"rainfall_24h_mm": 150.0, "observation_time": "2026-12-01T00:00:00+00:00"},
+        },
+        {"hazard_index": 0.90},
+    )
+    assert res_nested["evaluated"] is False
+    assert res_nested["breach"] is False
+
+
+def test_evaluate_threshold_breach_handles_none_risk_and_reconciled_keys():
+    """risk_result=None must not crash, and reconciled rainfall_24h_mm/observation_time keys must work."""
+    res_none = alert_service.evaluate_threshold_breach(
+        {"name": "Gangtok"},
+        {"status": "FRESH", "observed": {"rainfall_24h": 130.0}},
+        None,
+    )
+    assert res_none["evaluated"] is False
+    assert res_none["breach"] is False
+
+    res_reconciled = alert_service.evaluate_threshold_breach(
+        {"name": "Gangtok"},
+        {
+            "status": "FRESH",
+            "source": "MOSDAC_INSAT3D_QPE",
+            "observed": {"rainfall_24h_mm": 130.0, "observation_time": "2026-12-09T06:00:00+00:00"},
+        },
+        {"hazard_index": 0.85},
+    )
+    assert res_reconciled["evaluated"] is True
+    assert res_reconciled["breach"] is True
+    assert res_reconciled["alert_level"] == "CRITICAL"
+    assert res_reconciled["inputs"]["observed_rainfall_24h_mm"] == 130.0
+    assert res_reconciled["inputs"]["observed_at"] == "2026-12-09T06:00:00+00:00"
+
+    res_zero = alert_service.evaluate_threshold_breach(
+        {"name": "Gangtok"},
+        {"status": "FRESH", "observed": {"rainfall_24h_mm": 0.0, "observation_time": "2026-12-09T06:00:00+00:00"}},
+        {"hazard_index": 0.85},
+    )
+    assert res_zero["evaluated"] is True
+    assert res_zero["breach"] is False
+
+    res_nan = alert_service.evaluate_threshold_breach(
+        {"name": "Gangtok"},
+        {"status": "FRESH", "observed": {"rainfall_24h": float("nan")}},
+        {"hazard_index": 0.85},
+    )
+    assert res_nan["evaluated"] is False
+    assert res_nan["breach"] is False
+
+
+

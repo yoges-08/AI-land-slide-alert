@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -267,17 +268,38 @@ def reset_alerts() -> None:
 
 
 def evaluate_threshold_breach(
-    location: dict,
-    weather: dict,
-    risk_result: dict,
+    location: Optional[dict],
+    weather: Optional[dict],
+    risk_result: Optional[dict],
     persist_alert: bool = False,
 ) -> Dict[str, Any]:
-    """Evaluate documented thresholds against OBSERVED rainfall only."""
-    observed = (weather or {}).get("observed") or {}
-    rainfall_24h = observed.get("rainfall_24h")
-    weather_status = (weather or {}).get("status")
+    """Evaluate documented thresholds against current OBSERVED rainfall only."""
+    loc = location or {}
+    weather_dict = weather or {}
+    weather_status = weather_dict.get("status")
+    if weather_status is None and isinstance(weather_dict.get("data_status"), dict):
+        weather_status = weather_dict["data_status"].get("status")
 
+    if str(weather_status or "").strip().upper() in ("STALE", "OFFLINE", "NO_DATA"):
+        return {
+            "breach": False,
+            "evaluated": False,
+            "reason": f"Weather telemetry is {weather_status}; thresholds not evaluated on non-current data.",
+            "weather_status": weather_status,
+            "advisory": ADVISORY_NOTICE,
+        }
+
+    observed = weather_dict.get("observed") or {}
+    rainfall_24h = observed.get("rainfall_24h")
     if rainfall_24h is None:
+        rainfall_24h = observed.get("rainfall_24h_mm")
+
+    if (
+        rainfall_24h is None
+        or isinstance(rainfall_24h, bool)
+        or not isinstance(rainfall_24h, (int, float))
+        or not math.isfinite(float(rainfall_24h))
+    ):
         return {
             "breach": False,
             "evaluated": False,
@@ -285,9 +307,15 @@ def evaluate_threshold_breach(
             "weather_status": weather_status,
             "advisory": ADVISORY_NOTICE,
         }
+    rainfall_24h = float(rainfall_24h)
 
-    index = risk_result.get("hazard_index")
-    if index is None:
+    index = (risk_result or {}).get("hazard_index")
+    if (
+        index is None
+        or isinstance(index, bool)
+        or not isinstance(index, (int, float))
+        or not math.isfinite(float(index))
+    ):
         return {
             "breach": False,
             "evaluated": False,
@@ -295,6 +323,11 @@ def evaluate_threshold_breach(
             "weather_status": weather_status,
             "advisory": ADVISORY_NOTICE,
         }
+    index = float(index)
+
+    observed_at = observed.get("observed_at")
+    if observed_at is None:
+        observed_at = observed.get("observation_time")
 
     breach, level = False, None
     if index >= 0.80 and rainfall_24h >= 120:
@@ -304,24 +337,25 @@ def evaluate_threshold_breach(
     elif index >= 0.40 and rainfall_24h >= 60:
         breach, level = True, "ADVISORY"
 
+    loc_name = loc.get("name") or "District"
     message = (
-        f"Observed 24 h rainfall {rainfall_24h} mm at {location.get('name')} "
+        f"Observed 24 h rainfall {rainfall_24h} mm at {loc_name} "
         f"with hazard index {index}."
     ) if breach else None
 
-    if breach and persist_alert and location.get("id"):
+    if breach and persist_alert and loc.get("id") is not None:
         create_alert(
-            location_id=int(location["id"]),
-            location_name=str(location.get("name", "District")),
-            state=str(location.get("state", "India")),
+            location_id=int(loc["id"]),
+            location_name=str(loc_name),
+            state=str(loc.get("state") or "India"),
             hazard_type="Landslide",
             severity=level or "WARNING",
-            title=f"Landslide {level}: {location.get('name')}",
+            title=f"Landslide {level}: {loc_name}",
             message=message or "",
             inputs={
                 "observed_rainfall_24h_mm": rainfall_24h,
                 "hazard_index": index,
-                "observed_at": observed.get("observed_at"),
+                "observed_at": observed_at,
             },
         )
 
@@ -332,8 +366,8 @@ def evaluate_threshold_breach(
         "weather_status": weather_status,
         "inputs": {
             "observed_rainfall_24h_mm": rainfall_24h,
-            "observed_at": observed.get("observed_at"),
-            "rainfall_source": (weather or {}).get("source"),
+            "observed_at": observed_at,
+            "rainfall_source": weather_dict.get("source"),
             "hazard_index": index,
         },
         "message": message,
