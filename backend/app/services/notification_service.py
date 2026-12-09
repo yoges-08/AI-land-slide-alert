@@ -25,7 +25,7 @@ _NOTIFICATION_LOG: List[Dict[str, Any]] = [
         "risk_level": "Critical",
         "risk_score": 88,
         "status": "DEMO_DELIVERED",
-        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Wayanad\nRisk Level: Critical (88%)\nAction: Move to designated NDRF relief shelter\nTime: 14:30 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
+        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Wayanad\nHazard Index: Critical (88/100, Uncalibrated)\nAction: Move to designated NDRF relief shelter\nTime: 14:30 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
         "timestamp_ist": "14:30 IST (Demo)",
         "created_at": datetime.now(timezone.utc).isoformat()
     },
@@ -36,7 +36,7 @@ _NOTIFICATION_LOG: List[Dict[str, Any]] = [
         "risk_level": "High",
         "risk_score": 72,
         "status": "DEMO_DELIVERED",
-        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Chamoli\nRisk Level: High (72%)\nAction: Avoid hillside roads and riverbanks\nTime: 12:15 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
+        "message": "🚨 LANDSAFE-NER ALERT\nDistrict: Chamoli\nHazard Index: High (72/100, Uncalibrated)\nAction: Avoid hillside roads and riverbanks\nTime: 12:15 IST\n⚠️ Advisory prediction. Follow NDMA/IMD.",
         "timestamp_ist": "12:15 IST (Demo)",
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -154,7 +154,7 @@ def send_sms_alert(
     message_body = (
         f"🚨 LANDSAFE-NER ALERT\n"
         f"District: {district_name}\n"
-        f"Risk Level: {risk_level} ({risk_score}%)\n"
+        f"Hazard Index: {risk_level} ({risk_score}/100, Uncalibrated)\n"
         f"Action: {action}\n"
         f"Time: {time_str}\n"
         f"⚠️ This is an AI prediction. Follow official NDMA/IMD advisories."
