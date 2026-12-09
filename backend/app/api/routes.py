@@ -220,9 +220,9 @@ async def get_locations(state: Optional[str] = None, district: Optional[str] = N
     """Monitoring sites. Hazard attributes are withheld pending M1."""
     locs = get_all_cached_locations()
     if state:
-        locs = [l for l in locs if l.get("state", "").lower() == state.lower()]
+        locs = [l for l in locs if (l.get("state") or "").lower() == state.lower()]
     if district:
-        locs = [l for l in locs if l.get("district", "").lower() == district.lower()]
+        locs = [l for l in locs if (l.get("district") or "").lower() == district.lower()]
     if risk:
         # Risk filtering needs a real risk value. None exists yet.
         locs = []
@@ -801,7 +801,7 @@ async def get_evacuation_plan(district_id: str):
 
     if not target_loc:
         target_loc = next(
-            (l for l in locs if l.get("name", "").lower() == district_id.lower() or l.get("district", "").lower() == district_id.lower()),
+            (l for l in locs if (l.get("name") or "").lower() == district_id.lower() or (l.get("district") or "").lower() == district_id.lower()),
             None
         )
 
@@ -954,7 +954,7 @@ async def list_data_sources(db: Session = Depends(get_db)):
 @router.get("/sources/{source_id}/health")
 async def get_source_health(source_id: str, db: Session = Depends(get_db)):
     """Get detailed health and quota status for a single source."""
-    src = db.query(DataSource).filter(DataSource.id.ilike(source_id)).first()
+    src = db.query(DataSource).filter(func.lower(DataSource.id) == source_id.lower()).first()
     if not src:
         raise HTTPException(status_code=404, detail=f"Source '{source_id}' not found.")
 
@@ -987,7 +987,10 @@ async def trigger_source_ingestion(source_id: str):
     try:
         result = await ingestion_scheduler.trigger_now(source_id)
         if result.get("success") is False or result.get("status") in ("ERROR", "BLOCKED", "OFFLINE"):
-            raise HTTPException(status_code=502, detail=result.get("error", f"Ingestion cycle failed for source '{source_id}'."))
+            raise HTTPException(
+                status_code=502,
+                detail=result.get("error") or f"Ingestion cycle failed for source '{source_id}'.",
+            )
         return _envelope(result)
     except ValueError as ex:
         raise HTTPException(status_code=404, detail=str(ex))
