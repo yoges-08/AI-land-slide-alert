@@ -15,6 +15,8 @@ M0 changes:
 """
 import asyncio
 import json
+import math
+import secrets
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -337,9 +339,20 @@ async def get_weather(lat: float, lon: float):
     return await fetch_live_weather(lat, lon)
 
 
+def _validate_finite_floats(data: Dict[str, Any]) -> None:
+    for key, val in data.items():
+        if isinstance(val, float) and not math.isfinite(val):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Input field '{key}' must be a finite number.",
+            )
+
+
 @router.post("/predict", response_model=PredictResponse)
 async def predict_custom_landslide(payload: PredictRequest):
-    result = predict_risk(payload.model_dump())
+    payload_dict = payload.model_dump()
+    _validate_finite_floats(payload_dict)
+    result = predict_risk(payload_dict)
     return PredictResponse(
         hazard_index=result["hazard_index"],
         risk_category=result["risk_category"],
@@ -358,7 +371,9 @@ async def predict_custom_landslide(payload: PredictRequest):
 
 @router.post("/predict/flood")
 async def predict_custom_flood(payload: PredictRequest):
-    result = predict_risk(payload.model_dump())
+    payload_dict = payload.model_dump()
+    _validate_finite_floats(payload_dict)
+    result = predict_risk(payload_dict)
     return _envelope({
         "flood_index": result["flood_index"],
         "flood_risk_category": result["flood_risk_category"],
@@ -379,12 +394,18 @@ async def get_location_risk(loc_id: int):
     loc = _find(loc_id)
     weather = await fetch_live_weather(loc["latitude"], loc["longitude"])
     satellite = await get_satellite_observation(loc)
-    features = _features_from(loc, weather, satellite)
+    weather_status = str((weather or {}).get("status") or "").strip().upper()
+    features = (
+        None
+        if weather_status in ("OFFLINE", "NO_DATA")
+        else _features_from(loc, weather, satellite)
+    )
+    district_name = loc.get("district") or loc["state"]
 
     if features is None:
         return _envelope({
             "location_id": loc_id, "name": loc["name"], "state": loc["state"],
-            "district": loc.get("district", loc["state"]),
+            "district": district_name,
             **_unavailable_prediction(weather, satellite),
             "disclaimer": settings.PROTOTYPE_DISCLAIMER,
         })
@@ -392,7 +413,7 @@ async def get_location_risk(loc_id: int):
     res = predict_risk(features)
     return _envelope({
         "location_id": loc_id, "name": loc["name"], "state": loc["state"],
-        "district": loc.get("district", loc["state"]),
+        "district": district_name,
         "hazard_index": res["hazard_index"],
         "risk_category": res["risk_category"],
         "calibration": res["calibration"],
@@ -440,7 +461,11 @@ async def list_alerts(limit: int = 10):
 
 
 def _is_alert_write_authorized(x_api_key: Optional[str], authorization: Optional[str]) -> bool:
-    if x_api_key and settings.ALERT_ADMIN_KEY and x_api_key == settings.ALERT_ADMIN_KEY:
+    if (
+        x_api_key
+        and settings.ALERT_ADMIN_KEY
+        and secrets.compare_digest(x_api_key.encode("utf-8"), settings.ALERT_ADMIN_KEY.encode("utf-8"))
+    ):
         return True
     if authorization and authorization.lower().startswith("bearer ") and settings.JWT_SECRET_KEY:
         token = authorization.split(" ", 1)[1].strip()
@@ -561,6 +586,8 @@ async def get_history(loc_id: int, db: Session = Depends(get_db)):
 async def run_simulation(payload: SimulationRequest):
     """What-if scenario. Explicitly hypothetical, so it may run on stated
     inputs -- but it must not silently borrow absent observations."""
+    sim_payload = payload.model_dump()
+    _validate_finite_floats(sim_payload)
     locs = get_all_cached_locations()
     if not locs:
         raise HTTPException(status_code=404, detail="No locations available.")
@@ -592,7 +619,7 @@ async def run_simulation(payload: SimulationRequest):
         "rainfall_7d_cumulative": float(observed.get("rainfall_7d_cumulative", 0.0) or 0.0),
         "rainfall_intensity": float(observed.get("rainfall_1h", 0.0) or 0.0),
     })
-    sim = simulate_scenario(base, payload.model_dump())
+    sim = simulate_scenario(base, sim_payload)
     return SimulationResponse(
         original_hazard_index=sim["original_hazard_index"],
         simulated_hazard_index=sim["simulated_hazard_index"],
@@ -613,6 +640,7 @@ async def run_interactive_simulation(payload: SimulateWhatIfRequest):
     Accepts rainfall intensity, soil moisture, slope angle, earthquake magnitude,
     vegetation cover, and rainfall duration. Evaluates risk and returns SHAP contributions.
     """
+    _validate_finite_floats(payload.model_dump())
     loc = None
     if payload.location_id is not None:
         locs = get_all_cached_locations()

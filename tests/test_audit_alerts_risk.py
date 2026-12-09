@@ -237,5 +237,52 @@ def test_freshness_tier_handles_naive_now_and_open_meteo_alias():
     assert freshness.freshness_tier("unknown_source", obs_aware, now=now_naive) == freshness.NO_DATA
 
 
+def test_risk_route_withholds_score_on_offline_status_even_with_stale_observed(client, monkeypatch):
+    """GET /api/risk/{id} must withhold risk if weather status is OFFLINE or NO_DATA."""
+    async def mock_offline_with_observed(lat, lon):
+        return {
+            "status": "OFFLINE",
+            "data_status": {"status": "OFFLINE", "source": "open_meteo"},
+            "observed": {"rainfall_24h": 95.0, "rainfall_1h": 10.0, "rainfall_7d_cumulative": 150.0},
+        }
+
+    async def mock_sat(loc):
+        return {"data_status": {"status": "NO_DATA"}, "status": "NO_DATA"}
+
+    monkeypatch.setattr("backend.app.api.routes.fetch_live_weather", mock_offline_with_observed)
+    monkeypatch.setattr("backend.app.api.routes.get_satellite_observation", mock_sat)
+
+    res = client.get("/api/risk/1")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["hazard_index"] is None
+    assert body["risk_category"] is None
+    assert body["status"] == "NO_DATA"
+
+
+def test_predict_and_simulation_reject_non_finite_inputs_with_422(client):
+    """Non-finite floats (NaN/Inf) in /api/predict or /api/simulation must return 422, not 500."""
+    import json
+    from tests.test_contract_api import PREDICT_BODY
+
+    bad_predict = dict(PREDICT_BODY)
+    bad_predict["bare_soil_pct"] = float("nan")
+    # Send raw JSON with NaN (Python json.dumps emits NaN, which FastAPI parses)
+    r_pred = client.post(
+        "/api/predict",
+        content=json.dumps(bad_predict),
+        headers={"Content-Type": "application/json"},
+    )
+    assert r_pred.status_code == 422
+
+    r_sim = client.post(
+        "/api/simulation",
+        content=json.dumps({"location_id": 1, "rainfall_24h_delta": float("inf")}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert r_sim.status_code == 422
+
+
+
 
 
