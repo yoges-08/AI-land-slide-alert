@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Marker, Popup, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, WMSTileLayer, CircleMarker, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import SatelliteLayerToggle from './SatelliteLayerToggle';
 
@@ -52,14 +52,14 @@ const playAlertBeep = () => {
   }
 };
 
-// Map controller to smoothly pan/zoom to selected location or state/district
-function MapRecenter({ center, zoom }) {
+// Map controller to smoothly pan/zoom to selected location or state/district using primitive coords
+function MapRecenter({ lat, lng, zoom }) {
   const map = useMap();
   useEffect(() => {
-    if (center && center[0] && center[1]) {
-      map.flyTo(center, zoom || 6, { duration: 1.2 });
+    if (lat != null && lng != null) {
+      map.flyTo([lat, lng], zoom || 6, { duration: 1.2 });
     }
-  }, [center, zoom, map]);
+  }, [lat, lng, zoom, map]);
   return null;
 }
 
@@ -92,9 +92,8 @@ export default function RiskMap({
 
   // All-India Geographic Center
   const indiaCenter = [22.8, 82.0];
-  const activeCenter = selectedLocation
-    ? [selectedLocation.latitude, selectedLocation.longitude]
-    : indiaCenter;
+  const activeLat = selectedLocation ? selectedLocation.latitude : indiaCenter[0];
+  const activeLng = selectedLocation ? selectedLocation.longitude : indiaCenter[1];
 
   const currentZoom = selectedLocation ? 9 : (customZoom || 5);
 
@@ -180,7 +179,7 @@ export default function RiskMap({
           scrollWheelZoom={true}
           className="w-full h-full"
         >
-          <MapRecenter center={activeCenter} zoom={currentZoom} />
+          <MapRecenter lat={activeLat} lng={activeLng} zoom={currentZoom} />
 
           {/* Base Tile Layer (Open Data: Carto Voyager + NASA GIBS MODIS Satellite Overlay) */}
           <TileLayer
@@ -200,9 +199,13 @@ export default function RiskMap({
 
           {/* Optional ISRO Bhuvan WMS Overlay */}
           {isroEnabled && (
-            <TileLayer
+            <WMSTileLayer
               attribution="ISRO / NRSC Bhuvan"
-              url="https://bhuvan-vec1.nrsc.gov.in/bhuvan/gwc/service/wms/?service=WMS&request=GetMap&layers=india3&styles=&format=image/png&transparent=true&version=1.1.1&width=256&height=256&srs=EPSG:3857&bbox={bbox-epsg-3857}"
+              url="https://bhuvan-vec1.nrsc.gov.in/bhuvan/gwc/service/wms"
+              layers="india3"
+              format="image/png"
+              transparent={true}
+              version="1.1.1"
               opacity={0.65}
             />
           )}
@@ -301,9 +304,7 @@ export default function RiskMap({
 
             // Use animated pulsing DivIcon markers for Critical and High risk
             if (isCritical) {
-              const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-
-  return (
+              return (
                 <Marker
                   key={loc.id}
                   position={[loc.latitude, loc.longitude]}
@@ -318,9 +319,7 @@ export default function RiskMap({
             }
 
             if (isHigh) {
-              const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-
-  return (
+              return (
                 <Marker
                   key={loc.id}
                   position={[loc.latitude, loc.longitude]}
@@ -335,9 +334,7 @@ export default function RiskMap({
             }
 
             // Standard Circle Markers for Moderate, Low, or other layer overlays
-            const gibsDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-
-  return (
+            return (
               <CircleMarker
                 key={loc.id}
                 center={[loc.latitude, loc.longitude]}

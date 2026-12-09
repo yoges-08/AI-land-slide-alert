@@ -49,6 +49,7 @@ export default function AiAssistantPanel({
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const recognitionRef = useRef(null);
+  const handleSendRef = useRef(null);
 
   // Auto-scroll to bottom
   const scrollToBottom = () => {
@@ -121,7 +122,7 @@ export default function AiAssistantPanel({
         if (finalText) {
           const cleanFinal = finalText.trim();
           setInputQuery(cleanFinal);
-          handleSend(cleanFinal);
+          handleSendRef.current?.(cleanFinal);
         }
       };
 
@@ -246,6 +247,8 @@ export default function AiAssistantPanel({
       setIsLoading(false);
     }
   };
+
+  handleSendRef.current = handleSend;
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
