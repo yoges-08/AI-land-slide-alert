@@ -30,7 +30,9 @@ SEVERITY_RANK = {
     "MODERATE": 2,
     "HIGH": 3,
     "WARNING": 3,
+    "SEVERE": 4,
     "CRITICAL": 4,
+    "EXTREME": 5,
 }
 
 WRITE_DISABLED_REASON = (
