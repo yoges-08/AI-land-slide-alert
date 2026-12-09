@@ -390,7 +390,10 @@ async def _fetch_nasa_firms_fire(lat: float, lon: float) -> Optional[bool]:
         client = await _get_sat_http_client()
         resp = await client.get(url)
         if resp.status_code == 200:
-            lines = resp.text.strip().split("\n")
+            lines = [ln.strip() for ln in resp.text.strip().splitlines() if ln.strip()]
+            if not lines or not lines[0].lower().startswith("latitude,longitude"):
+                logger.warning("FIRMS returned unexpected HTTP 200 payload: %s", resp.text[:120])
+                return None
             return len(lines) > 1
     except Exception as exc:
         logger.debug("FIRMS fetch skipped: %s", exc)

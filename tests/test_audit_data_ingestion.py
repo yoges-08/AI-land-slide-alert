@@ -549,3 +549,34 @@ async def test_satellite_service_guards_cdse_nan_and_preserves_zero_vh(monkeypat
     s1 = await ss._fetch_sentinel1_sar(27.3, 88.6)
     assert s1 is not None
     assert s1["vh_backscatter_db"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_nasa_firms_fire_validates_csv_header_instead_of_error_text(monkeypatch):
+    """HTTP 200 error text or HTML from FIRMS must return None, not False/True."""
+    import httpx
+    from backend.app.services import satellite_service as ss
+
+    monkeypatch.setattr(ss.settings, "NASA_FIRMS_MAP_KEY", "test_key")
+
+    class TextResp:
+        def __init__(self, text):
+            self.status_code = 200
+            self.text = text
+
+    responses = iter([
+        TextResp("Invalid MAP_KEY."),
+        TextResp("<html>\n<body>Service Unavailable</body>\n</html>"),
+        TextResp("latitude,longitude,bright_ti4,acq_date\n"),
+        TextResp("latitude,longitude,bright_ti4,acq_date\n27.3,88.6,330.1,2026-09-20\n"),
+    ])
+
+    async def fake_get(self, url, **kwargs):
+        return next(responses)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is None  # 1-line error text
+    assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is None  # multi-line HTML error
+    assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is False  # header only
+    assert await ss._fetch_nasa_firms_fire(27.3, 88.6) is True  # header + fire row
