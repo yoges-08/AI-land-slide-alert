@@ -207,9 +207,10 @@ def send_test_alert(phone_number: str, district: Optional[str] = "Wayanad") -> D
 def broadcast_critical_alert(district_name: str, risk_score: int, risk_level: str = "Critical") -> List[Dict[str, Any]]:
     """Broadcasts alert to all registered subscribers for the district."""
     results = []
+    target_dist = (district_name or "").strip().lower()
     for sub in get_subscribers():
-        sub_dist = sub.get("district", "All Districts")
-        if sub_dist == "All Districts" or sub_dist.lower() in district_name.lower():
+        sub_dist = (sub.get("district") or "All Districts").strip().lower()
+        if sub_dist == "all districts" or (target_dist and sub_dist == target_dist):
             res = send_sms_alert(
                 phone_number=sub["phone_number"],
                 district_name=district_name,
