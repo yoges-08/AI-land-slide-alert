@@ -553,15 +553,13 @@ async def get_satellite_observation(location: dict) -> Dict[str, Any]:
         if bhoonidhi:
             source_parts.append(f"ISRO Bhoonidhi ({bhoonidhi.get('satellite', 'EO')})")
         if sentinel2:
-            source_parts.append("Sentinel-2 L2A")
+            source_parts.append("Copernicus Sentinel-2 L2A")
         if sentinel1:
-            source_parts.append("Sentinel-1 SAR")
+            source_parts.append("Copernicus Sentinel-1 SAR")
         if fire is not None:
             source_parts.append("NASA FIRMS")
 
-        primary_source = "ISRO Bhoonidhi + Copernicus" if bhoonidhi else (
-            f"Copernicus {(' + '.join(source_parts)) if source_parts else 'Sentinel'}"
-        )
+        primary_source = " + ".join(source_parts)
 
         result = {
             "data_status": {

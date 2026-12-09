@@ -607,3 +607,43 @@ async def test_bhoonidhi_token_handles_null_expires_in(monkeypatch):
     token = await ss._fetch_bhoonidhi_token()
     assert token == "bhoonidhi_jwt"
     assert ss._BHOONIDHI_TOKEN_EXPIRY > 0.0
+
+
+@pytest.mark.asyncio
+async def test_satellite_primary_source_not_mislabeled(monkeypatch):
+    """FIRMS-only must not claim Copernicus, and Bhoonidhi-only must not claim Copernicus."""
+    from backend.app.services import satellite_service as ss
+
+    ss._SAT_CACHE.clear()
+
+    async def none_async(*args, **kwargs):
+        return None
+
+    async def firms_only(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(ss, "_fetch_sentinel2_indices", none_async)
+    monkeypatch.setattr(ss, "_fetch_sentinel1_sar", none_async)
+    monkeypatch.setattr(ss, "_fetch_bhoonidhi_scenes", none_async)
+    monkeypatch.setattr(ss, "_fetch_nasa_firms_fire", firms_only)
+
+    res_firms = await ss.get_satellite_observation({"latitude": 27.31, "longitude": 88.61})
+    assert "Copernicus" not in res_firms["source"]
+    assert res_firms["source"] == "NASA FIRMS"
+
+    ss._SAT_CACHE.clear()
+
+    async def bhoonidhi_only(*args, **kwargs):
+        return {
+            "satellite": "Resourcesat-2A",
+            "sensor": "LISS-4",
+            "acquisition_date": datetime.now(timezone.utc).isoformat(),
+        }
+
+    monkeypatch.setattr(ss, "_fetch_bhoonidhi_scenes", bhoonidhi_only)
+    monkeypatch.setattr(ss, "_fetch_nasa_firms_fire", none_async)
+
+    res_bhoonidhi = await ss.get_satellite_observation({"latitude": 27.32, "longitude": 88.62})
+    assert "Copernicus" not in res_bhoonidhi["source"]
+    assert "ISRO Bhoonidhi" in res_bhoonidhi["source"]
+    ss._SAT_CACHE.clear()
