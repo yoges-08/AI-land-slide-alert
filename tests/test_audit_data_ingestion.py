@@ -1,0 +1,75 @@
+"""Audit regression tests for data, weather, satellite, and ingestion subsystems."""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.app.models.db_models import Base, DataSource, District, State, WeatherObservation
+from backend.app.services.weather_reconciliation import WeatherReconciliationService
+
+
+@pytest.fixture
+def isolated_db():
+    """In-memory SQLite session with clean schema for deterministic unit tests."""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    db = Session()
+    try:
+        st = State(id=1, name="TestState", lgd_code=1)
+        db.add(st)
+        for src_id in ("MOSDAC_INSAT3D_QPE", "NASA_GPM_IMERG", "OPEN_METEO", "NASA_FIRMS", "COPERNICUS_S2_OPTICAL", "COPERNICUS_S1_SAR", "USGS_FDSN"):
+            db.add(DataSource(id=src_id, name=src_id, provider="Test", cadence_minutes=30, licence="Open"))
+        # Colliding IDs mirroring real LGD collisions (id=12 vs id=20 lgd_code=12; id=28 lgd_code=20)
+        db.add(District(id=12, state_id=1, name="Poonch", lgd_code=8, latitude=33.77, longitude=74.09))
+        db.add(District(id=20, state_id=1, name="Udhampur", lgd_code=12, latitude=32.92, longitude=75.14))
+        db.add(District(id=28, state_id=1, name="Mandi", lgd_code=20, latitude=31.71, longitude=76.93))
+        # Row with lgd_code=400 inserted before PK id=400
+        db.add(District(id=300, state_id=1, name="CollideEarly", lgd_code=400, latitude=27.0, longitude=88.0))
+        db.add(District(id=400, state_id=1, name="CollideTarget", lgd_code=401, latitude=27.1, longitude=88.1))
+        # Non-colliding LGD code (> 788)
+        db.add(District(id=500, state_id=1, name="NonColliding", lgd_code=9501, latitude=27.3, longitude=88.6))
+        db.commit()
+        yield db
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_district_id_vs_lgd_collision_and_asi_alignment(isolated_db):
+    """PK lookup must take precedence over colliding lgd_code, and ASI must share the resolver."""
+    now = datetime.now(timezone.utc)
+    yesterday = now - timedelta(days=1)
+
+    # Seed distinct weather for id=12 (Poonch), id=20 (Udhampur, lgd=12), id=28 (Mandi, lgd=20)
+    # Insert id=28 BEFORE id=20 or test reverse order: note id=12 < id=20 < id=28.
+    WeatherReconciliationService.store_observations([
+        {"district_id": 12, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 10.0, "is_forecast": False},
+        {"district_id": 20, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 40.0, "is_forecast": False},
+        {"district_id": 28, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 70.0, "is_forecast": False},
+        {"district_id": 300, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 30.0, "is_forecast": False},
+        {"district_id": 400, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 60.0, "is_forecast": False},
+        {"district_id": 500, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": yesterday, "rainfall_24h_mm": 100.0, "is_forecast": False},
+    ], isolated_db)
+
+    # PK id=400 must win over earlier row with lgd_code=400 (id=300)
+    reconciled_pk400 = WeatherReconciliationService.get_reconciled_district_weather(400, isolated_db)
+    assert reconciled_pk400["observed"]["rainfall_24h_mm"] == 60.0
+
+    # Non-colliding LGD code 9501 -> district 500: get_reconciled_district_weather and compute_district_asi must agree!
+    reconciled_lgd = WeatherReconciliationService.get_reconciled_district_weather(9501, isolated_db)
+    asi_lgd = WeatherReconciliationService.compute_district_asi(9501, isolated_db, ref_time=now)
+    assert reconciled_lgd["observed"]["rainfall_24h_mm"] == 100.0
+    assert reconciled_lgd["antecedent_saturation_index"] == 85.0
+    assert asi_lgd == reconciled_lgd["antecedent_saturation_index"]
+
+    # Explicit by_lgd=True must resolve colliding lgd_code=12 to Udhampur (id=20), whereas default resolves PK id=12 (Poonch)
+    reconciled_pk12 = WeatherReconciliationService.get_reconciled_district_weather(12, isolated_db)
+    assert reconciled_pk12["observed"]["rainfall_24h_mm"] == 10.0
+
+    reconciled_lgd12 = WeatherReconciliationService.get_reconciled_district_weather(12, isolated_db, by_lgd=True)
+    assert reconciled_lgd12["observed"]["rainfall_24h_mm"] == 40.0

@@ -63,9 +63,34 @@ class WeatherReconciliationService:
 
         return round(total_asi, 2)
 
+    @staticmethod
+    def resolve_district_id(district_id: int, db: Session, by_lgd: bool = False) -> int:
+        """Resolve a district identifier deterministically to District.id.
+
+        When ``by_lgd`` is False (default), PK ``District.id`` takes precedence over
+        ``District.lgd_code`` so overlapping LGD codes never shadow primary keys.
+        """
+        if by_lgd:
+            dist = db.query(District).filter(District.lgd_code == district_id).first()
+            return dist.id if dist else district_id
+
+        dist = db.query(District).filter(District.id == district_id).first()
+        if dist is not None:
+            return dist.id
+
+        dist = db.query(District).filter(District.lgd_code == district_id).first()
+        return dist.id if dist else district_id
+
     @classmethod
-    def compute_district_asi(cls, district_id: int, db: Session, ref_time: Optional[datetime] = None) -> Optional[float]:
+    def compute_district_asi(
+        cls,
+        district_id: int,
+        db: Session,
+        ref_time: Optional[datetime] = None,
+        by_lgd: bool = False,
+    ) -> Optional[float]:
         """Retrieve past 10 days of observations for a district and compute ASI."""
+        target_id = cls.resolve_district_id(district_id, db, by_lgd=by_lgd)
         if ref_time is None:
             ref_time = utc_now()
 
@@ -80,7 +105,7 @@ class WeatherReconciliationService:
             obs = (
                 db.query(WeatherObservation)
                 .filter(
-                    WeatherObservation.district_id == district_id,
+                    WeatherObservation.district_id == target_id,
                     WeatherObservation.is_forecast == False,
                     WeatherObservation.observation_time >= start_window,
                     WeatherObservation.observation_time <= end_window,
@@ -166,10 +191,14 @@ class WeatherReconciliationService:
         return stored_count
 
     @classmethod
-    def get_reconciled_district_weather(cls, district_id: int, db: Session) -> Dict[str, Any]:
+    def get_reconciled_district_weather(
+        cls,
+        district_id: int,
+        db: Session,
+        by_lgd: bool = False,
+    ) -> Dict[str, Any]:
         """Fetch the highest-priority, freshest weather observation for a district."""
-        dist = db.query(District).filter((District.id == district_id) | (District.lgd_code == district_id)).first()
-        target_id = dist.id if dist else district_id
+        target_id = cls.resolve_district_id(district_id, db, by_lgd=by_lgd)
 
         # Query recent observations for this district ordered by time
         recent_obs = (
