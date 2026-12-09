@@ -95,3 +95,66 @@ def test_asi_respects_source_priority_and_skips_null_rainfall_rows(isolated_db):
     expected_asi = round(40.0 * 0.85 + 20.0 * (0.85 ** 2), 2)  # 34.0 + 14.45 = 48.45
     asi = WeatherReconciliationService.compute_district_asi(12, isolated_db, ref_time=ref_time)
     assert asi == expected_asi
+
+
+def test_store_observations_batch_dedup_utc_normalization_and_asi_update(isolated_db):
+    """Same-batch duplicate slots (including IST vs UTC) must merge without IntegrityError and update ASI."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t_utc = datetime(2026, 9, 20, 12, 0, 0, tzinfo=timezone.utc)
+    t_ist_same_instant = datetime(2026, 9, 20, 17, 30, 0, tzinfo=ist)
+
+    count = WeatherReconciliationService.store_observations([
+        {
+            "district_id": 12,
+            "source_id": "OPEN_METEO",
+            "observation_time": t_utc,
+            "rainfall_24h_mm": 10.0,
+            "antecedent_saturation_index": 12.5,
+            "is_forecast": False,
+        },
+        {
+            "district_id": 12,
+            "source_id": "OPEN_METEO",
+            "observation_time": t_ist_same_instant,
+            "rainfall_24h_mm": 25.0,
+            "antecedent_saturation_index": 19.0,
+            "is_forecast": False,
+        },
+    ], isolated_db)
+    assert count == 2
+
+    rows = (
+        isolated_db.query(WeatherObservation)
+        .filter(
+            WeatherObservation.district_id == 12,
+            WeatherObservation.source_id == "OPEN_METEO",
+        )
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].rainfall_24h_mm == 25.0
+    assert rows[0].antecedent_saturation_index == 19.0
+
+    # Subsequent upsert on existing DB row must also update antecedent_saturation_index
+    WeatherReconciliationService.store_observations([
+        {
+            "district_id": 12,
+            "source_id": "OPEN_METEO",
+            "observation_time": datetime(2026, 9, 20, 12, 0, 0),  # naive UTC
+            "rainfall_24h_mm": 30.0,
+            "antecedent_saturation_index": 24.5,
+            "is_forecast": False,
+        },
+    ], isolated_db)
+    isolated_db.expire_all()
+    rows_after = (
+        isolated_db.query(WeatherObservation)
+        .filter(
+            WeatherObservation.district_id == 12,
+            WeatherObservation.source_id == "OPEN_METEO",
+        )
+        .all()
+    )
+    assert len(rows_after) == 1
+    assert rows_after[0].rainfall_24h_mm == 30.0
+    assert rows_after[0].antecedent_saturation_index == 24.5

@@ -64,6 +64,22 @@ class WeatherReconciliationService:
         return round(total_asi, 2)
 
     @staticmethod
+    def _normalize_utc(dt: Any) -> Optional[datetime]:
+        """Normalize a datetime or ISO string to timezone-aware UTC."""
+        if dt is None:
+            return None
+        if isinstance(dt, str):
+            try:
+                dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if not isinstance(dt, datetime):
+            return None
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    @staticmethod
     def resolve_district_id(district_id: int, db: Session, by_lgd: bool = False) -> int:
         """Resolve a district identifier deterministically to District.id.
 
@@ -142,29 +158,33 @@ class WeatherReconciliationService:
 
         stored_count = 0
         now = utc_now()
+        pending_by_slot: Dict[tuple, WeatherObservation] = {}
 
         for rec in records:
             district_id = rec.get("district_id")
             source_id = rec.get("source_id")
-            obs_time = rec.get("observation_time")
-            is_forecast = rec.get("is_forecast", False)
+            obs_time = cls._normalize_utc(rec.get("observation_time"))
+            is_forecast = bool(rec.get("is_forecast", False))
 
             if district_id is None or source_id is None or obs_time is None:
                 continue
 
-            existing = (
-                db.query(WeatherObservation)
-                .filter(
-                    WeatherObservation.district_id == district_id,
-                    WeatherObservation.source_id == source_id,
-                    WeatherObservation.observation_time == obs_time,
-                    WeatherObservation.is_forecast == is_forecast,
+            slot = (int(district_id), str(source_id), obs_time, is_forecast)
+            existing = pending_by_slot.get(slot)
+            if existing is None:
+                existing = (
+                    db.query(WeatherObservation)
+                    .filter(
+                        WeatherObservation.district_id == int(district_id),
+                        WeatherObservation.source_id == str(source_id),
+                        WeatherObservation.observation_time == obs_time,
+                        WeatherObservation.is_forecast == is_forecast,
+                    )
+                    .first()
                 )
-                .first()
-            )
 
             if existing:
-                # Update existing record
+                # Update existing record (in DB or already staged in this batch)
                 if "rainfall_1h_mm" in rec:
                     existing.rainfall_1h_mm = rec["rainfall_1h_mm"]
                 if "rainfall_24h_mm" in rec:
@@ -177,13 +197,16 @@ class WeatherReconciliationService:
                     existing.relative_humidity_pct = rec["relative_humidity_pct"]
                 if "wind_speed_kmh" in rec:
                     existing.wind_speed_kmh = rec["wind_speed_kmh"]
+                if "antecedent_saturation_index" in rec:
+                    existing.antecedent_saturation_index = rec["antecedent_saturation_index"]
                 if "quality_flag" in rec:
                     existing.quality_flag = rec["quality_flag"]
                 existing.ingestion_time = now
+                pending_by_slot[slot] = existing
             else:
                 new_obs = WeatherObservation(
-                    district_id=district_id,
-                    source_id=source_id,
+                    district_id=int(district_id),
+                    source_id=str(source_id),
                     observation_time=obs_time,
                     ingestion_time=now,
                     temperature_c=rec.get("temperature_c"),
@@ -197,6 +220,7 @@ class WeatherReconciliationService:
                     is_forecast=is_forecast,
                 )
                 db.add(new_obs)
+                pending_by_slot[slot] = new_obs
 
             stored_count += 1
 
@@ -236,12 +260,13 @@ class WeatherReconciliationService:
                 "timestamp": utcnow().isoformat(),
             }
 
-        max_time = recent_obs[0].observation_time
+        max_time = cls._normalize_utc(recent_obs[0].observation_time)
         # Group observations within 3 hours of the latest available observation time
-        active_candidates = [
-            o for o in recent_obs
-            if o.observation_time and abs((max_time - o.observation_time).total_seconds()) <= 10800
-        ]
+        active_candidates = []
+        for o in recent_obs:
+            obs_utc = cls._normalize_utc(o.observation_time)
+            if obs_utc is not None and max_time is not None and abs((max_time - obs_utc).total_seconds()) <= 10800:
+                active_candidates.append(o)
 
         chosen_obs = None
         # Arbitrate by source priority within freshest candidates
