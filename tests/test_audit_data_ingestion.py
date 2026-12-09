@@ -677,3 +677,21 @@ async def test_satellite_observation_computes_freshness_tier_instead_of_hardcodi
     assert res["status"] == "STALE"
     assert res["data_status"]["status"] == "STALE"
     ss._SAT_CACHE.clear()
+
+
+@pytest.mark.asyncio
+async def test_ingestion_scheduler_can_restart_after_shutdown():
+    """Restarting IngestionScheduler after shutdown() must leave it running cleanly."""
+    import asyncio
+    from backend.app.ingestion.scheduler import IngestionScheduler
+
+    sched = IngestionScheduler()
+    sched.start(autoconfigure_jobs=False)
+    assert sched.is_running is True
+    sched.shutdown(wait=False)
+    assert sched.is_running is False
+
+    sched.start(autoconfigure_jobs=False)
+    await asyncio.sleep(0.05)
+    assert sched.is_running is True
+    sched.shutdown(wait=False)
