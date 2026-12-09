@@ -260,6 +260,36 @@ def test_haversine_distance_km_antipodal_rounding_does_not_raise():
     assert dist == pytest.approx(20015.09, abs=0.5)
 
 
+# ---------------------------------------------------------------------------
+# Bug 9: hardcoded wrong local_shelters distances & ordering
+# ---------------------------------------------------------------------------
+
+
+def test_local_fallback_shelters_use_haversine_distances_and_sorted_order():
+    orig_lat, orig_lon = 26.0, 92.0
+    plan = evacuation_service.plan_evacuation_route(
+        {
+            "id": 998,
+            "name": "Fallback Test Site",
+            "district": "Fallback District",
+            "state": "Assam",
+            "latitude": orig_lat,
+            "longitude": orig_lon,
+        }
+    )
+    shelters = plan["available_shelters"]
+    assert len(shelters) >= 3
+    distances = [s["distance_km"] for s in shelters]
+    assert distances == sorted(distances)
+    for s in shelters:
+        expected = evacuation_service._haversine_distance_km(orig_lat, orig_lon, s["lat"], s["lng"])
+        assert s["distance_km"] == expected
+        assert s["estimated_minutes"] == int(max(8, expected * 2.8))
+    assert plan["target_shelter"]["distance_km"] == distances[0]
+    assert plan["target_shelter"].get("verified") is False
+
+
+
 
 
 
