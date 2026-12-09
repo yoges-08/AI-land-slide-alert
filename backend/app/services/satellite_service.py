@@ -7,6 +7,7 @@ with 30-minute in-memory caching and graceful fallback.
 """
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
@@ -132,6 +133,17 @@ _CDSE_TOKEN: Optional[str] = None
 _CDSE_TOKEN_EXPIRY: float = 0.0
 
 
+def _finite_float(val: Any) -> Optional[float]:
+    """Convert val to a finite float, returning None for None/NaN/Inf/non-numeric."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 async def _get_cdse_token() -> Optional[str]:
     """Fetch or reuse cached Copernicus CDSE OAuth2 client_credentials token."""
     global _CDSE_TOKEN, _CDSE_TOKEN_EXPIRY
@@ -244,8 +256,8 @@ function evaluatePixel(sample) {
         ndvi_stats = outputs.get("B0", {})
         bare_stats = outputs.get("B1", {})
 
-        ndvi_val = ndvi_stats.get("stats", {}).get("mean")
-        bare_pct = bare_stats.get("stats", {}).get("mean")
+        ndvi_val = _finite_float(ndvi_stats.get("stats", {}).get("mean"))
+        bare_pct = _finite_float(bare_stats.get("stats", {}).get("mean"))
 
         if ndvi_val is None and bare_pct is None:
             return None
@@ -339,8 +351,8 @@ function evaluatePixel(sample) {
         vv_stats = outputs.get("B0", {})
         vh_stats = outputs.get("B1", {})
 
-        vv_mean = vv_stats.get("stats", {}).get("mean")
-        vh_mean = vh_stats.get("stats", {}).get("mean")
+        vv_mean = _finite_float(vv_stats.get("stats", {}).get("mean"))
+        vh_mean = _finite_float(vh_stats.get("stats", {}).get("mean"))
 
         if vv_mean is None:
             return None
@@ -355,7 +367,7 @@ function evaluatePixel(sample) {
             "snow_cover_pct": round(snow_pct, 1) if snow_pct is not None else None,
             "snowmelt_rate": None,
             "vv_backscatter_db": round(vv_mean, 2),
-            "vh_backscatter_db": round(vh_mean, 2) if vh_mean else None,
+            "vh_backscatter_db": round(vh_mean, 2) if vh_mean is not None else None,
             "source": "Copernicus Sentinel-1 GRD",
             "observed_at": latest.get("interval", {}).get("to"),
         }

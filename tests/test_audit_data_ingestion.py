@@ -486,3 +486,66 @@ def test_nasa_firms_source_preserves_fire_detected_and_rejects_bad_timestamp(iso
             "fire_detected": False,
             "observed_at": "not-a-valid-timestamp",
         })
+
+
+@pytest.mark.asyncio
+async def test_satellite_service_guards_cdse_nan_and_preserves_zero_vh(monkeypatch):
+    """CDSE NaN values must become None (JSON-safe) and vh_mean == 0.0 must not be dropped to None."""
+    import json
+    import httpx
+    from backend.app.services import satellite_service as ss
+
+    monkeypatch.setattr(ss.settings, "CDSE_CLIENT_ID", "cid")
+    monkeypatch.setattr(ss.settings, "CDSE_CLIENT_SECRET", "csec")
+    monkeypatch.setattr(ss, "_CDSE_TOKEN", "tok")
+    monkeypatch.setattr(ss, "_CDSE_TOKEN_EXPIRY", 9999999999.0)
+
+    class DummyResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    async def fake_s2_nan(self, url, **kwargs):
+        return DummyResp(200, {
+            "data": [{
+                "interval": {"to": "2026-09-20T00:00:00Z"},
+                "outputs": {
+                    "default": {
+                        "bands": {
+                            "B0": {"stats": {"mean": float("nan")}},
+                            "B1": {"stats": {"mean": 0.25}},
+                        }
+                    }
+                },
+            }]
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_s2_nan)
+    s2 = await ss._fetch_sentinel2_indices(27.3, 88.6)
+    assert s2 is not None
+    assert s2["vegetation_index"] is None
+    assert s2["bare_soil_pct"] == 25.0
+    json.dumps(s2, allow_nan=False)
+
+    async def fake_s1_zero_vh(self, url, **kwargs):
+        return DummyResp(200, {
+            "data": [{
+                "interval": {"to": "2026-09-20T00:00:00Z"},
+                "outputs": {
+                    "default": {
+                        "bands": {
+                            "B0": {"stats": {"mean": -10.5}},
+                            "B1": {"stats": {"mean": 0.0}},
+                        }
+                    }
+                },
+            }]
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_s1_zero_vh)
+    s1 = await ss._fetch_sentinel1_sar(27.3, 88.6)
+    assert s1 is not None
+    assert s1["vh_backscatter_db"] == 0.0
