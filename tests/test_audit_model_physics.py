@@ -144,3 +144,30 @@ def test_prepare_feature_dataframe_rejects_nan_mandatory_feature():
         )
 
 
+# ---------------------------------------------------------------------------
+# Bug 4: simulate_scenario None rainfall / delta crashes
+# ---------------------------------------------------------------------------
+
+
+def test_simulate_scenario_handles_none_rainfall_and_none_delta():
+    base = {
+        "slope": 32.0,
+        "elevation": 1400.0,
+        "rainfall_1h": None,
+        "rainfall_24h": None,
+        "rainfall_7d_cumulative": None,
+    }
+    res = ml_service.simulate_scenario(base, {"rainfall_24h_delta": 50.0})
+    assert math.isfinite(res["original_hazard_index"])
+    assert math.isfinite(res["simulated_hazard_index"])
+    assert res["factor_changes"]["rainfall_24h"]["simulated"] == 50.0
+
+    res_none_delta = ml_service.simulate_scenario(
+        {"slope": 32.0, "elevation": 1400.0, "rainfall_24h": 20.0},
+        {"rainfall_24h_delta": None},
+    )
+    assert res_none_delta["delta_index"] == 0.0
+    assert res_none_delta["factor_changes"]["rainfall_24h"]["simulated"] == 20.0
+
+
+

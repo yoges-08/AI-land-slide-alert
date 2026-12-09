@@ -363,13 +363,23 @@ def simulate_scenario(base_features: Dict[str, Any], sim_params: Dict[str, Any])
     Performs 'What-If' scenario simulation.
     Adjusts rainfall delta, slope, snowmelt rate, bare soil %, and re-evaluates risk.
     """
-    sim_features = dict(base_features)
+    base_eval = dict(base_features)
+    base_r24 = _opt_float(base_features, "rainfall_24h", 0.0, finite_fallback=True)
+    base_r7d = _opt_float(base_features, "rainfall_7d_cumulative", 0.0, finite_fallback=True)
+    base_r1h = _opt_float(base_features, "rainfall_1h", 0.0, finite_fallback=True)
+    base_eval["rainfall_24h"] = base_r24
+    base_eval["rainfall_7d_cumulative"] = base_r7d
+    base_eval["rainfall_1h"] = base_r1h
+    if base_eval.get("rainfall_intensity") is None:
+        base_eval["rainfall_intensity"] = base_r1h
+
+    sim_features = dict(base_eval)
 
     # Apply rainfall delta
-    rain_delta = sim_params.get("rainfall_24h_delta", 0.0)
-    sim_features["rainfall_24h"] = max(0.0, float(sim_features.get("rainfall_24h", 0.0)) + rain_delta)
-    sim_features["rainfall_7d_cumulative"] = max(0.0, float(sim_features.get("rainfall_7d_cumulative", 0.0)) + rain_delta)
-    sim_features["rainfall_1h"] = max(0.0, float(sim_features.get("rainfall_1h", 0.0)) + (rain_delta * 0.15))
+    rain_delta = _opt_float(sim_params, "rainfall_24h_delta", 0.0, finite_fallback=True)
+    sim_features["rainfall_24h"] = max(0.0, base_r24 + rain_delta)
+    sim_features["rainfall_7d_cumulative"] = max(0.0, base_r7d + rain_delta)
+    sim_features["rainfall_1h"] = max(0.0, base_r1h + (rain_delta * 0.15))
     sim_features["rainfall_intensity"] = sim_features["rainfall_1h"]
 
     # Overrides
@@ -382,7 +392,7 @@ def simulate_scenario(base_features: Dict[str, Any], sim_params: Dict[str, Any])
     if sim_params.get("farm_change_flag_override") is not None:
         sim_features["farm_change_flag"] = bool(sim_params["farm_change_flag_override"])
 
-    original_res = predict_risk(base_features)
+    original_res = predict_risk(base_eval)
     simulated_res = predict_risk(sim_features)
 
     delta_risk = round(simulated_res["hazard_index"] - original_res["hazard_index"], 4)
