@@ -15,6 +15,7 @@ from backend.app.core.config import settings
 from backend.app.core.freshness import utcnow
 from backend.app.ingestion.base import (
     BaseSource, IngestionError, SourceFetchError, SourceValidationError,
+    first_not_none, parse_iso_utc,
 )
 
 logger = logging.getLogger(__name__)
@@ -134,11 +135,7 @@ class MosdacInsat3dSource(BaseSource):
         if "entries" in raw_data and isinstance(raw_data["entries"], list):
             logger.info("[MOSDAC_INSAT3D_QPE] OpenSearch catalog check returned %d granules.", len(raw_data["entries"]))
             return []
-        obs_time_str = raw_data.get("observation_time") or raw_data.get("timestamp")
-        try:
-            obs_time = datetime.fromisoformat(obs_time_str.replace("Z", "+00:00"))
-        except Exception:
-            obs_time = utcnow()
+        obs_time = parse_iso_utc(raw_data.get("observation_time") or raw_data.get("timestamp"), self.source_id)
 
         items = raw_data.get("records") or raw_data.get("measurements") or []
         normalized_records = []
@@ -148,8 +145,8 @@ class MosdacInsat3dSource(BaseSource):
             if district_id is None:
                 continue
 
-            r_1h = item.get("rainfall_1h_mm") or item.get("rain_rate_mmh") or item.get("qpe_val")
-            r_24h = item.get("rainfall_24h_mm") or item.get("rain_24h_sum")
+            r_1h = first_not_none(item, "rainfall_1h_mm", "rain_rate_mmh", "qpe_val")
+            r_24h = first_not_none(item, "rainfall_24h_mm", "rain_24h_sum")
 
             # Zero-fabrication: Never invent numbers. Ensure float or None.
             r_1h_val = float(r_1h) if r_1h is not None else None

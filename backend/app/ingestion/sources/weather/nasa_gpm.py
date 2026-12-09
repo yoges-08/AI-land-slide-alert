@@ -16,6 +16,7 @@ from backend.app.core.config import settings
 from backend.app.core.freshness import utcnow
 from backend.app.ingestion.base import (
     BaseSource, IngestionError, SourceFetchError, SourceValidationError,
+    first_not_none, parse_iso_utc,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,8 +44,10 @@ class NasaGpmSource(BaseSource):
         if simulated_payload is not None:
             return simulated_payload
 
+        token = self.earthdata_token or getattr(settings, "EARTHDATA_TOKEN", "") or os.getenv("EARTHDATA_TOKEN", "")
+
         # Guard: skip if no Earthdata token and no username/password configured
-        if not self.earthdata_token and not (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD")):
+        if not token and not (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD")):
             raise SourceFetchError(
                 "EARTHDATA_TOKEN is empty. Skipping NASA GPM fetch to conserve memory. "
                 "Configure EARTHDATA_TOKEN in environment to enable."
@@ -62,8 +65,8 @@ class NasaGpmSource(BaseSource):
             "Accept": "application/json",
             "User-Agent": "LANDSAFE-NER/1.0 (Academic-Disaster-Watch)",
         }
-        if self.earthdata_token:
-            headers["Authorization"] = f"Bearer {self.earthdata_token}"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         elif os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD"):
             username = os.getenv("EARTHDATA_USERNAME", "")
             password = os.getenv("EARTHDATA_PASSWORD", "")
@@ -121,11 +124,7 @@ class NasaGpmSource(BaseSource):
             logger.info("[NASA_GPM_IMERG] CMR granule metadata check returned %d entries.", len(entries))
             return []
 
-        obs_time_str = raw_data.get("observation_time") or raw_data.get("timestamp")
-        try:
-            obs_time = datetime.fromisoformat(obs_time_str.replace("Z", "+00:00"))
-        except Exception:
-            obs_time = utcnow()
+        obs_time = parse_iso_utc(raw_data.get("observation_time") or raw_data.get("timestamp"), self.source_id)
 
         items = raw_data.get("granules") or raw_data.get("measurements") or raw_data.get("records") or []
         normalized_records = []
@@ -135,8 +134,8 @@ class NasaGpmSource(BaseSource):
             if district_id is None:
                 continue
 
-            precip_cal = item.get("precipitation_cal") or item.get("precipitation_1h_mm") or item.get("rainfall_1h_mm")
-            precip_24h = item.get("precipitation_24h_mm") or item.get("rainfall_24h_mm")
+            precip_cal = first_not_none(item, "precipitation_cal", "precipitation_1h_mm", "rainfall_1h_mm")
+            precip_24h = first_not_none(item, "precipitation_24h_mm", "rainfall_24h_mm")
             quality_idx = item.get("quality_index", 1.0)
 
             r_1h_val = float(precip_cal) if precip_cal is not None else None

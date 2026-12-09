@@ -234,3 +234,40 @@ def test_rate_limiter_keys_match_source_ids():
     firms_alias = get_rate_limiter("firms")
     assert firms_upper is firms_alias
     assert firms_upper.min_interval_s == pytest.approx(1.0)
+
+
+def test_mosdac_and_gpm_preserve_zero_rainfall_and_reject_invalid_timestamps():
+    """0.0 mm rainfall must not be dropped to None, and invalid timestamps must fail validation."""
+    from backend.app.ingestion.base import SourceValidationError
+    from backend.app.ingestion.sources.weather.mosdac_insat3d import MosdacInsat3dSource
+    from backend.app.ingestion.sources.weather.nasa_gpm import NasaGpmSource
+
+    mosdac = MosdacInsat3dSource()
+    m_records = mosdac.normalize({
+        "observation_time": "2026-09-20T12:00:00Z",
+        "records": [{"district_id": 266, "rainfall_1h_mm": 0.0, "rainfall_24h_mm": 0.0}],
+    })
+    assert len(m_records) == 1
+    assert m_records[0]["rainfall_1h_mm"] == 0.0
+    assert m_records[0]["rainfall_24h_mm"] == 0.0
+
+    with pytest.raises(SourceValidationError):
+        mosdac.normalize({
+            "observation_time": "not-a-timestamp",
+            "records": [{"district_id": 266, "rainfall_1h_mm": 1.0}],
+        })
+
+    gpm = NasaGpmSource()
+    g_records = gpm.normalize({
+        "timestamp": "2026-09-20T12:00:00Z",
+        "measurements": [{"district_id": 266, "precipitation_cal": 0.0, "precipitation_24h_mm": 0.0}],
+    })
+    assert len(g_records) == 1
+    assert g_records[0]["rainfall_1h_mm"] == 0.0
+    assert g_records[0]["rainfall_24h_mm"] == 0.0
+
+    with pytest.raises(SourceValidationError):
+        gpm.normalize({
+            "timestamp": "invalid-date",
+            "measurements": [{"district_id": 266, "precipitation_cal": 2.0}],
+        })

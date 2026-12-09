@@ -42,6 +42,28 @@ class SourceFetchError(IngestionError):
     pass
 
 
+def first_not_none(mapping: Dict[str, Any], *keys: str) -> Any:
+    """Return the first non-None value for `keys` in `mapping` (preserving 0.0 / False)."""
+    for key in keys:
+        val = mapping.get(key)
+        if val is not None:
+            return val
+    return None
+
+
+def parse_iso_utc(value: Any, source_id: str) -> datetime:
+    """Parse a datetime or ISO-8601 string to timezone-aware UTC."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise SourceValidationError(f"[{source_id}] Invalid observation timestamp: {value!r}") from exc
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    raise SourceValidationError(f"[{source_id}] Missing or invalid observation timestamp")
+
+
 class BaseSource(abc.ABC):
     """Abstract Base Class for all external data provider ingestors."""
 
