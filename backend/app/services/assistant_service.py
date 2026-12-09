@@ -323,18 +323,69 @@ async def tool_get_recent_earthquakes(min_magnitude: float = 2.5, limit: int = 5
         return []
 
 
+_STATE_ALIASES = {
+    "himachal": "Himachal Pradesh",
+    "arunachal": "Arunachal Pradesh",
+    "jammu": "Jammu and Kashmir",
+    "kashmir": "Jammu and Kashmir",
+    "j&k": "Jammu and Kashmir",
+    "andaman": "Andaman and Nicobar Islands",
+    "nicobar": "Andaman and Nicobar Islands",
+    "dadra": "Dadra and Nagar Haveli and Daman and Diu",
+    "daman": "Dadra and Nagar Haveli and Daman and Diu",
+    "diu": "Dadra and Nagar Haveli and Daman and Diu",
+    "pondicherry": "Puducherry",
+    "orissa": "Odisha",
+    "uttaranchal": "Uttarakhand",
+}
+
+
+def _resolve_state_name(query_or_state: str) -> Optional[str]:
+    """Resolve any of the 36 Indian states/UTs or common abbreviations from text."""
+    from backend.app.api.routes import get_all_cached_locations
+
+    text = (query_or_state or "").strip().lower()
+    if not text:
+        return None
+
+    locs = get_all_cached_locations()
+    canonical_by_lower = {
+        (l.get("state") or "").strip().lower(): (l.get("state") or "").strip()
+        for l in locs
+        if (l.get("state") or "").strip()
+    }
+
+    if text in canonical_by_lower:
+        return canonical_by_lower[text]
+    if text in _STATE_ALIASES:
+        return canonical_by_lower.get(_STATE_ALIASES[text].lower(), _STATE_ALIASES[text])
+
+    # Longest-first word-boundary scan over canonical state names, then aliases
+    for st_lower in sorted(canonical_by_lower.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(st_lower)}\b", text):
+            return canonical_by_lower[st_lower]
+
+    for alias in sorted(_STATE_ALIASES.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(alias)}\b", text):
+            target = _STATE_ALIASES[alias]
+            return canonical_by_lower.get(target.lower(), target)
+
+    return None
+
+
 def tool_rank_districts_by_risk(state: Optional[str] = None, limit: int = 5, hazard_type: str = "landslide") -> List[dict]:
     """Rank districts by GSI geomorphological susceptibility and active rainfall."""
     from backend.app.api.routes import get_all_cached_locations
     locs = get_all_cached_locations()
     
     if state:
-        locs = [l for l in locs if l.get("state", "").lower() == state.lower()]
+        resolved_state = _resolve_state_name(state) or state.strip()
+        locs = [l for l in locs if (l.get("state") or "").lower() == resolved_state.lower()]
 
     ranked = []
     for l in locs:
-        slope = float(l.get("slope") or 10.0)
-        elev = float(l.get("elevation") or 300.0)
+        slope = float(l["slope"]) if l.get("slope") is not None else 10.0
+        elev = float(l["elevation"]) if l.get("elevation") is not None else 300.0
         slope_score = min(1.0, max(0.0, (slope - 5.0) / 40.0))
         elev_score = min(1.0, max(0.0, (elev - 300.0) / 3200.0))
         tier_boost = 0.2 if l.get("coverage_tier") == "FULL_HAZARD_MONITORING" or l.get("has_prediction") else 0.0
@@ -567,12 +618,8 @@ async def execute_grounded_fallback(
         tools_used.append("rank_districts_by_risk")
         sources.extend(["LGD 788 Database", "GSI Susceptibility Index"])
         
-        # Check if state is specified
-        state_match = None
-        for st in ["kerala", "sikkim", "assam", "uttarakhand", "himachal", "meghalaya", "manipur", "nagaland", "maharashtra", "karnataka", "tamil nadu", "arunachal"]:
-            if st in q:
-                state_match = st.title()
-                break
+        # Check if state is specified (covers all 36 states/UTs + short aliases)
+        state_match = _resolve_state_name(q)
         
         ranked = tool_rank_districts_by_risk(state=state_match, limit=5)
         target_state_label = f" in **{state_match}**" if state_match else " across Monitored Zones"
