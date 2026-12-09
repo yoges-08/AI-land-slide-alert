@@ -340,3 +340,29 @@ async def test_weather_service_429_http_date_no_semaphore_sleep_and_charges_limi
     assert res3["status"] == "OFFLINE"
     assert all(d <= 1.0 for d in sleeps)
     ws._WEATHER_CACHE.clear()
+
+
+def test_parse_open_meteo_response_uses_ist_fallback_when_current_time_missing(monkeypatch):
+    """When current.time is absent on a UTC host, fallback must use IST, not host-local datetime.now()."""
+    from backend.app.services import weather_service as ws
+
+    class UtcHostFakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            utc_now_dt = datetime(2026, 9, 20, 6, 30, 0, tzinfo=timezone.utc)
+            if tz is None:
+                return utc_now_dt.replace(tzinfo=None)  # Simulates UTC host clock
+            return utc_now_dt.astimezone(tz)
+
+    monkeypatch.setattr(ws, "datetime", UtcHostFakeDatetime)
+
+    # Hourly IST timestamps: 00:00..12:00 on 2026-09-20; rain falls 07:00..12:00 IST (6h * 10mm = 60mm)
+    times = [f"2026-09-20T{h:02d}:00" for h in range(13)]
+    precip = [0.0 if h < 7 else 10.0 for h in range(13)]
+    payload = {
+        "current": {"temperature_2m": 22.0},  # deliberately omit 'time'
+        "hourly": {"time": times, "precipitation": precip},
+        "daily": {"time": ["2026-09-20"], "precipitation_sum": [60.0], "weather_code": [61], "temperature_2m_max": [24.0], "temperature_2m_min": [18.0]},
+    }
+    parsed = ws.parse_open_meteo_response(payload, 27.3389, 88.6065)
+    assert parsed["observed"]["rainfall_24h"] == pytest.approx(60.0)

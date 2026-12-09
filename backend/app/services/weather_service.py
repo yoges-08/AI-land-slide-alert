@@ -256,12 +256,16 @@ def _observed_window_sum(hourly_times: list[str], values: list, now: datetime,
     """
     if not hourly_times or not values:
         return None, 0
+    if now.tzinfo is not None:
+        now = now.astimezone(IST).replace(tzinfo=None)
     window_start = now - timedelta(hours=hours)
     total, count = 0.0, 0
     for ts_str, val in zip(hourly_times, values):
         ts = _parse_iso(ts_str)
         if ts is None or val is None:
             continue
+        if ts.tzinfo is not None:
+            ts = ts.astimezone(IST).replace(tzinfo=None)
         if window_start < ts <= now:          # strictly past-or-present only
             total += float(val)
             count += 1
@@ -275,7 +279,9 @@ def parse_open_meteo_response(data: dict, lat: float, lon: float) -> dict[str, A
     daily = data.get("daily", {}) or {}
     hourly = data.get("hourly", {}) or {}
 
-    now = _parse_iso(current.get("time", "")) or datetime.now()
+    now = _parse_iso(current.get("time", "")) or datetime.now(IST).replace(tzinfo=None)
+    if now.tzinfo is not None:
+        now = now.astimezone(IST).replace(tzinfo=None)
     received_at = utcnow()
 
     wmo_code = current.get("weather_code")
