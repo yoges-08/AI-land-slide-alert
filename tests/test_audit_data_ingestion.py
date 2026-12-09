@@ -73,3 +73,25 @@ def test_district_id_vs_lgd_collision_and_asi_alignment(isolated_db):
 
     reconciled_lgd12 = WeatherReconciliationService.get_reconciled_district_weather(12, isolated_db, by_lgd=True)
     assert reconciled_lgd12["observed"]["rainfall_24h_mm"] == 40.0
+
+
+def test_asi_respects_source_priority_and_skips_null_rainfall_rows(isolated_db):
+    """ASI day-slot lookup must arbitrate by MOSDAC > GPM > Open-Meteo and ignore null rainfall_24h_mm rows."""
+    ref_time = datetime(2026, 9, 20, 18, 0, 0, tzinfo=timezone.utc)
+    day1_early = datetime(2026, 9, 19, 10, 0, 0, tzinfo=timezone.utc)
+    day1_late = datetime(2026, 9, 19, 14, 0, 0, tzinfo=timezone.utc)
+    day2_early = datetime(2026, 9, 18, 10, 0, 0, tzinfo=timezone.utc)
+    day2_late = datetime(2026, 9, 18, 15, 0, 0, tzinfo=timezone.utc)
+
+    WeatherReconciliationService.store_observations([
+        # Day 1: MOSDAC (40.0) earlier, OPEN_METEO (10.0) newer -> MOSDAC must win
+        {"district_id": 12, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": day1_early, "rainfall_24h_mm": 40.0, "is_forecast": False},
+        {"district_id": 12, "source_id": "OPEN_METEO", "observation_time": day1_late, "rainfall_24h_mm": 10.0, "is_forecast": False},
+        # Day 2: MOSDAC (20.0) earlier, OPEN_METEO (rainfall_24h_mm=None) newer -> must not drop day 2 to None
+        {"district_id": 12, "source_id": "MOSDAC_INSAT3D_QPE", "observation_time": day2_early, "rainfall_24h_mm": 20.0, "is_forecast": False},
+        {"district_id": 12, "source_id": "OPEN_METEO", "observation_time": day2_late, "rainfall_24h_mm": None, "temperature_c": 22.0, "is_forecast": False},
+    ], isolated_db)
+
+    expected_asi = round(40.0 * 0.85 + 20.0 * (0.85 ** 2), 2)  # 34.0 + 14.45 = 48.45
+    asi = WeatherReconciliationService.compute_district_asi(12, isolated_db, ref_time=ref_time)
+    assert asi == expected_asi

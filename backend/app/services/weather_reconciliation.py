@@ -93,6 +93,10 @@ class WeatherReconciliationService:
         target_id = cls.resolve_district_id(district_id, db, by_lgd=by_lgd)
         if ref_time is None:
             ref_time = utc_now()
+        elif ref_time.tzinfo is None:
+            ref_time = ref_time.replace(tzinfo=timezone.utc)
+        else:
+            ref_time = ref_time.astimezone(timezone.utc)
 
         past_10d_rainfall: List[Optional[float]] = []
 
@@ -101,21 +105,30 @@ class WeatherReconciliationService:
             start_window = day_target.replace(hour=0, minute=0, second=0, microsecond=0)
             end_window = day_target.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-            # Query observation for this day slot
-            obs = (
+            # Query valid rainfall observations for this day slot and arbitrate by source priority
+            candidates = (
                 db.query(WeatherObservation)
                 .filter(
                     WeatherObservation.district_id == target_id,
                     WeatherObservation.is_forecast == False,
+                    WeatherObservation.rainfall_24h_mm.isnot(None),
                     WeatherObservation.observation_time >= start_window,
                     WeatherObservation.observation_time <= end_window,
                 )
                 .order_by(desc(WeatherObservation.observation_time))
-                .first()
+                .all()
             )
 
-            if obs and obs.rainfall_24h_mm is not None:
-                past_10d_rainfall.append(obs.rainfall_24h_mm)
+            chosen_obs = None
+            for preferred_source in WEATHER_SOURCE_PRIORITY:
+                chosen_obs = next((c for c in candidates if c.source_id == preferred_source), None)
+                if chosen_obs is not None:
+                    break
+            if chosen_obs is None and candidates:
+                chosen_obs = candidates[0]
+
+            if chosen_obs is not None and chosen_obs.rainfall_24h_mm is not None:
+                past_10d_rainfall.append(chosen_obs.rainfall_24h_mm)
             else:
                 past_10d_rainfall.append(None)
 
