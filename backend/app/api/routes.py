@@ -702,7 +702,7 @@ async def get_recent_notifications(limit: int = 50):
     return {
         "notifications": logs,
         "total_dispatched": len(logs),
-        "demo_mode": settings.NOTIFICATION_DEMO_MODE or not bool(settings.TWILIO_ACCOUNT_SID),
+        "demo_mode": is_demo_delivery(),
         "disclaimer": settings.PROTOTYPE_DISCLAIMER
     }
 
@@ -726,7 +726,7 @@ async def trigger_test_notification(
     return {
         "success": result.get("status") in ("SENT", "DEMO_DELIVERED"),
         "result": result,
-        "demo_mode": settings.NOTIFICATION_DEMO_MODE or not bool(settings.TWILIO_ACCOUNT_SID)
+        "demo_mode": is_demo_delivery()
     }
 
 
