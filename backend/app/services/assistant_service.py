@@ -37,6 +37,53 @@ def get_ist_now_str() -> str:
 
 # --- Tool Suite -------------------------------------------------------------
 
+def _extract_coords(loc: Optional[dict]) -> Optional[Tuple[float, float]]:
+    """Return (lat, lon) if both are valid numbers, else None (never raises KeyError/TypeError)."""
+    if not isinstance(loc, dict):
+        return None
+    lat = loc.get("latitude")
+    lon = loc.get("longitude")
+    if lat is None or lon is None:
+        return None
+    try:
+        return float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+
+
+def _enrich_location(loc: Optional[dict], locs: Optional[List[dict]] = None) -> Optional[dict]:
+    """Fill missing coordinates/metadata on a partial current_location from cached LGD locations."""
+    if not isinstance(loc, dict):
+        return loc
+    if _extract_coords(loc) is not None:
+        return loc
+    if locs is None:
+        from backend.app.api.routes import get_all_cached_locations
+        locs = get_all_cached_locations()
+    loc_id = loc.get("id")
+    loc_name = (loc.get("name") or "").strip().lower()
+    loc_dist = (loc.get("district") or "").strip().lower()
+    match = None
+    if loc_id is not None:
+        match = next((l for l in locs if l.get("id") == loc_id), None)
+    if match is None and (loc_name or loc_dist):
+        match = next(
+            (
+                l for l in locs
+                if (loc_name and (l.get("name") or "").lower() == loc_name)
+                or (loc_dist and (l.get("district") or "").lower() == loc_dist)
+            ),
+            None,
+        )
+    if match:
+        merged = dict(match)
+        for k, v in loc.items():
+            if v is not None:
+                merged[k] = v
+        return merged
+    return loc
+
+
 def resolve_location(query: str, current_location: Optional[dict] = None) -> Optional[dict]:
     """Fuzzy resolve a district, town, or state query to an authoritative LGD location record."""
     from backend.app.api.routes import get_all_cached_locations
@@ -44,11 +91,12 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
     if not locs:
         return current_location
 
+    enriched_current = _enrich_location(current_location, locs)
     q_lower = query.strip().lower()
     
     # 1. Direct contextual reference (e.g. "here", "this district", "current location")
-    if any(w in q_lower for w in ["here", "this district", "this place", "current district", "selected"]) and current_location:
-        return current_location
+    if any(w in q_lower for w in ["here", "this district", "this place", "current district", "selected"]) and enriched_current:
+        return enriched_current
 
     # Common alias dictionary mapped to authoritative LGD district names
     aliases = {
@@ -90,22 +138,25 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
 
     for alias, target in aliases.items():
         if re.search(rf"\b{re.escape(alias)}\b", q_lower):
-            match = next((l for l in locs if l.get("name", "").lower() == target.lower() or l.get("district", "").lower() == target.lower()), None)
+            match = next(
+                (l for l in locs if (l.get("name") or "").lower() == target.lower() or (l.get("district") or "").lower() == target.lower()),
+                None,
+            )
             if match:
                 return match
 
     # 2. Exact district / name match
     for loc in locs:
-        name = loc.get("name", "").lower()
-        district = loc.get("district", "").lower()
+        name = (loc.get("name") or "").lower()
+        district = (loc.get("district") or "").lower()
         if q_lower == name or q_lower == district:
             return loc
 
     # 3. Word Boundary Search in query (prefer official district records over Sector- sites)
-    ordered_locs = sorted(locs, key=lambda l: 1 if "Sector-" in l.get("name", "") else 0)
+    ordered_locs = sorted(locs, key=lambda l: 1 if "Sector-" in (l.get("name") or "") else 0)
     for loc in ordered_locs:
-        name = loc.get("name", "").lower()
-        district = loc.get("district", "").lower()
+        name = (loc.get("name") or "").lower()
+        district = (loc.get("district") or "").lower()
         if len(name) >= 3 and re.search(rf"\b{re.escape(name)}\b", q_lower):
             return loc
         if len(district) >= 3 and re.search(rf"\b{re.escape(district)}\b", q_lower):
@@ -113,13 +164,13 @@ def resolve_location(query: str, current_location: Optional[dict] = None) -> Opt
 
     # 4. State match (prefer Tier-1 non-sector district in state)
     for loc in ordered_locs:
-        state = loc.get("state", "").lower()
+        state = (loc.get("state") or "").lower()
         if len(state) >= 3 and re.search(rf"\b{re.escape(state)}\b", q_lower):
-            state_locs = [l for l in ordered_locs if l.get("state", "").lower() == state]
+            state_locs = [l for l in ordered_locs if (l.get("state") or "").lower() == state]
             tier1 = next((l for l in state_locs if l.get("coverage_tier") == "FULL_HAZARD_MONITORING" or l.get("has_prediction")), None)
             return tier1 or state_locs[0]
 
-    return current_location or locs[0]
+    return enriched_current or locs[0]
 
 
 async def tool_get_current_weather(lat: float, lon: float, location_name: str) -> dict:
@@ -159,22 +210,27 @@ async def tool_get_weather_forecast(lat: float, lon: float, location_name: str, 
     }
 
 
-async def tool_get_hazard_assessment(loc: dict) -> dict:
+async def tool_get_hazard_assessment(loc: Optional[dict]) -> dict:
     """Compute physical susceptibility, ML risk (only when rainfall is observed), and satellite status."""
-    lat = loc["latitude"]
-    lon = loc["longitude"]
-    weather, satellite = await asyncio.gather(
-        fetch_live_weather(lat, lon),
-        get_satellite_observation(loc),
-    )
+    loc = _enrich_location(loc) or {}
+    coords = _extract_coords(loc)
+    if coords is not None:
+        lat, lon = coords
+        weather, satellite = await asyncio.gather(
+            fetch_live_weather(lat, lon),
+            get_satellite_observation(loc),
+        )
+    else:
+        weather = {"status": "OFFLINE", "observed": {}}
+        satellite = {"status": "NO_DATA", "source": "pending"}
 
     observed = (weather or {}).get("observed") or {}
     rain_24h = observed.get("rainfall_24h")
     weather_status = (weather or {}).get("status", "OFFLINE")
     sat_status = (satellite or {}).get("status", "NO_DATA")
 
-    slope_deg = float(loc.get("slope") or 15.0)
-    elev_m = float(loc.get("elevation") or 500.0)
+    slope_deg = float(loc["slope"]) if loc.get("slope") is not None else 15.0
+    elev_m = float(loc["elevation"]) if loc.get("elevation") is not None else 500.0
     slope_score = min(1.0, max(0.0, (slope_deg - 5.0) / 40.0))
     elev_score = min(1.0, max(0.0, (elev_m - 300.0) / 3200.0))
     terrain_susceptibility = round(min(0.95, max(0.05, (slope_score * 0.70) + (elev_score * 0.30))), 3)
@@ -593,9 +649,22 @@ async def execute_grounded_fallback(
 
         targets = [l for l in (loc_a, loc_b) if l]
         tools_used.extend(["resolve_location", "get_current_weather"])
-        weather_results = await asyncio.gather(
-            *(tool_get_current_weather(float(t["latitude"]), float(t["longitude"]), f"{t['name']}, {t['state']}") for t in targets)
-        )
+
+        async def _safe_weather_for_target(t: dict) -> dict:
+            coords = _extract_coords(t)
+            label = f"{t.get('name', 'Location')}, {t.get('state', '')}"
+            if coords is None:
+                return {
+                    "location": label,
+                    "temperature_c": None,
+                    "rainfall_24h_mm": None,
+                    "rainfall_7d_cumulative_mm": None,
+                    "weather_condition": "Coordinates Unavailable",
+                    "data_status": "OFFLINE",
+                }
+            return await tool_get_current_weather(coords[0], coords[1], label)
+
+        weather_results = await asyncio.gather(*(_safe_weather_for_target(t) for t in targets))
         if any(w.get("data_status") != "OFFLINE" for w in weather_results):
             sources.append("Open-Meteo Live API")
         else:
@@ -606,7 +675,7 @@ async def execute_grounded_fallback(
             temp_s = f"{w['temperature_c']}°C" if w.get("temperature_c") is not None else "Offline"
             r24_s = f"{w['rainfall_24h_mm']} mm" if w.get("rainfall_24h_mm") is not None else "No Data"
             r7d_s = f"{w['rainfall_7d_cumulative_mm']} mm" if w.get("rainfall_7d_cumulative_mm") is not None else "No Data"
-            rows.append(f"| **{t['name']}** ({t['state']}) | {w['weather_condition']} | {temp_s} | {r24_s} | {r7d_s} |")
+            rows.append(f"| **{t.get('name', 'Location')}** ({t.get('state', 'Unknown')}) | {w['weather_condition']} | {temp_s} | {r24_s} | {r7d_s} |")
 
         reply = (
             f"### 🌦️ Meteorological Comparison\n\n"
@@ -684,14 +753,28 @@ async def execute_grounded_fallback(
         tools_used.extend(["resolve_location", "get_current_weather", "get_weather_forecast"])
 
         loc_name = resolved_loc.get("name") if resolved_loc else "Selected District"
-        loc_state = resolved_loc.get("state", "")
-        lat = resolved_loc.get("latitude", 27.33) if resolved_loc else 27.33
-        lon = resolved_loc.get("longitude", 88.61) if resolved_loc else 88.61
-
-        w, f = await asyncio.gather(
-            tool_get_current_weather(lat, lon, f"{loc_name}, {loc_state}"),
-            tool_get_weather_forecast(lat, lon, f"{loc_name}, {loc_state}", days=5),
-        )
+        loc_state = resolved_loc.get("state", "") if resolved_loc else ""
+        coords = _extract_coords(resolved_loc)
+        if coords is not None:
+            lat, lon = coords
+            w, f = await asyncio.gather(
+                tool_get_current_weather(lat, lon, f"{loc_name}, {loc_state}"),
+                tool_get_weather_forecast(lat, lon, f"{loc_name}, {loc_state}", days=5),
+            )
+        else:
+            w = {
+                "location": f"{loc_name}, {loc_state}",
+                "temperature_c": None,
+                "humidity_pct": None,
+                "wind_speed_kmh": None,
+                "rainfall_24h_mm": None,
+                "rainfall_7d_cumulative_mm": None,
+                "soil_moisture_pct": None,
+                "weather_condition": "Coordinates Unavailable",
+                "data_status": "OFFLINE",
+                "timestamp_ist": get_ist_now_str(),
+            }
+            f = {"forecast_days": [], "data_status": "OFFLINE"}
         if w.get("data_status") != "OFFLINE":
             sources.append("Open-Meteo Live API")
         else:
