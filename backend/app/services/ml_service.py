@@ -88,11 +88,15 @@ def load_ml_assets():
 def _get_shap_explainer():
     """Get or lazily construct the lightweight native TreeSHAP explainer."""
     global _SHAP_EXPLAINER
-    if _SHAP_EXPLAINER is None and _LANDSLIDE_MODEL is not None:
+    if _LANDSLIDE_MODEL is not None and (
+        _SHAP_EXPLAINER is None
+        or getattr(_SHAP_EXPLAINER, "_model", None) is not _LANDSLIDE_MODEL
+    ):
         try:
             _SHAP_EXPLAINER = _NativeXGBShapExplainer(_LANDSLIDE_MODEL)
         except Exception as e:
             print(f"Warning initializing SHAP explainer lazily: {e}")
+            _SHAP_EXPLAINER = None
     return _SHAP_EXPLAINER
 
 
@@ -296,19 +300,31 @@ def predict_risk(features: Dict[str, Any]) -> Dict[str, Any]:
         try:
             shap_values = explainer.shap_values(X_proc)
             if isinstance(shap_values, list):
-                shap_arr = shap_values[1][0]
-            elif len(shap_values.shape) == 2:
-                shap_arr = shap_values[0]
+                cls_arr = np.asarray(shap_values[1] if len(shap_values) > 1 else shap_values[0])
+                shap_arr = cls_arr[0] if cls_arr.ndim >= 2 else cls_arr
             else:
-                shap_arr = shap_values[0]
+                arr = np.asarray(shap_values)
+                if arr.ndim == 3:
+                    # Newer shap versions return (n_samples, n_features, n_classes)
+                    cls_idx = 1 if arr.shape[2] > 1 else 0
+                    shap_arr = arr[0, :, cls_idx]
+                elif arr.ndim == 2:
+                    shap_arr = arr[0]
+                elif arr.ndim == 1:
+                    shap_arr = arr
+                else:
+                    raise ValueError(f"Unexpected SHAP output shape: {arr.shape}")
 
             feat_names = _METADATA.get("transformed_feature_names", [])
             for f_name, s_val in zip(feat_names, shap_arr):
+                val = float(s_val)
+                if not math.isfinite(val):
+                    continue
                 # Clean up one-hot encoded naming for display
                 clean_name = f_name.replace("cat__", "").replace("num__", "").replace("bool__", "")
-                shap_factors[clean_name] = round(float(s_val), 4)
+                shap_factors[clean_name] = round(val, 4)
 
-            # Sort top positive drivers
+            # Sort top drivers by absolute attribution magnitude
             sorted_shap = sorted(shap_factors.items(), key=lambda x: abs(x[1]), reverse=True)
             top_factors_summary = {k: v for k, v in sorted_shap[:6]}
         except Exception as e:

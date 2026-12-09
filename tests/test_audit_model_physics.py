@@ -170,4 +170,44 @@ def test_simulate_scenario_handles_none_rainfall_and_none_delta():
     assert res_none_delta["factor_changes"]["rainfall_24h"]["simulated"] == 20.0
 
 
+# ---------------------------------------------------------------------------
+# Bug 5: SHAP handling (3D/1D arrays, NaN attributions, stale cached explainer)
+# ---------------------------------------------------------------------------
+
+
+def test_predict_risk_handles_3d_1d_and_nan_shap_values(monkeypatch):
+    import numpy as np
+
+    ml_service.load_ml_assets()
+    n_feats = len(ml_service._METADATA["transformed_feature_names"])
+
+    class _Shap3D:
+        _model = ml_service._LANDSLIDE_MODEL
+
+        def shap_values(self, X):
+            arr = np.zeros((1, n_feats, 2), dtype=float)
+            arr[0, 0, 1] = 0.42
+            arr[0, 1, 1] = float("nan")
+            return arr
+
+    monkeypatch.setattr(ml_service, "_SHAP_EXPLAINER", _Shap3D())
+    res3d = ml_service.predict_risk({"rainfall_24h": 100.0, "slope": 30.0, "elevation": 1000.0})
+    assert res3d["shap_values"]["rainfall_1h"] == 0.42
+    assert "rainfall_24h" not in res3d["shap_values"]
+    assert all(math.isfinite(v) for v in res3d["shap_values"].values())
+
+    class _Shap1D:
+        _model = ml_service._LANDSLIDE_MODEL
+
+        def shap_values(self, X):
+            arr = np.zeros(n_feats, dtype=float)
+            arr[1] = 0.77
+            return arr
+
+    monkeypatch.setattr(ml_service, "_SHAP_EXPLAINER", _Shap1D())
+    res1d = ml_service.predict_risk({"rainfall_24h": 100.0, "slope": 30.0, "elevation": 1000.0})
+    assert res1d["shap_values"]["rainfall_24h"] == 0.77
+
+
+
 
