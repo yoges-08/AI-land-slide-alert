@@ -219,3 +219,18 @@ async def test_base_source_run_cycle_rolls_back_on_commit_error(isolated_db):
     assert rl_src.attempts == 1
     assert rl_res["success"] is False
     assert rl_res["status"] == "RATE_LIMITED"
+
+
+def test_rate_limiter_keys_match_source_ids():
+    """get_rate_limiter() for NASA_GPM_IMERG and NASA_FIRMS must resolve to configured limiters, not defaults."""
+    from backend.app.ingestion.rate_limiter import get_rate_limiter
+
+    gpm_upper = get_rate_limiter("NASA_GPM_IMERG")
+    gpm_alias = get_rate_limiter("gpm_imerg")
+    assert gpm_upper is gpm_alias
+    assert gpm_upper.daily_budget == 20000
+
+    firms_upper = get_rate_limiter("NASA_FIRMS")
+    firms_alias = get_rate_limiter("firms")
+    assert firms_upper is firms_alias
+    assert firms_upper.min_interval_s == pytest.approx(1.0)
