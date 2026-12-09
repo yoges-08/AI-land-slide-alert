@@ -1091,7 +1091,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Optional Operator X-API-Key for protected admin endpoints (/debug/memory, /sources/*/trigger) */}
+              {/* Optional Operator X-API-Key for protected admin endpoints */}
               <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
                   <span className="font-bold text-slate-800 block">Operator Admin Access (Optional X-API-Key)</span>
