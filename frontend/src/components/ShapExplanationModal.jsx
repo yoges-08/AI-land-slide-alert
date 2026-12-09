@@ -31,11 +31,12 @@ export default function ShapExplanationModal({ location, detailData, isOpen, onC
     setDownloading(false);
   };
 
-  const shapValues = detailData?.prediction?.shap_values || {};
+  const pred = detailData?.prediction;
+  const shapValues = pred?.shap_values || {};
   const sortedShap = Object.entries(shapValues).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
-  const rawProb = detailData?.prediction?.hazard_index ?? detailData?.prediction?.risk_probability;
+  const rawProb = pred?.hazard_index ?? pred?.risk_probability;
   const prob = rawProb != null ? Math.round(rawProb * 100) : null;
-  const rawFlood = detailData?.prediction?.flood_index ?? detailData?.prediction?.flood_risk_probability;
+  const rawFlood = pred?.flood_index ?? pred?.flood_risk_probability;
   const floodProb = rawFlood != null ? Math.round(rawFlood * 100) : null;
 
   return (
@@ -137,8 +138,17 @@ export default function ShapExplanationModal({ location, detailData, isOpen, onC
                   );
                 })
               ) : (
-                <div className="text-slate-400 py-3 text-center">
-                  Calculating SHAP tree attributions...
+                <div className="text-slate-500 py-3 text-center space-y-1">
+                  <p className="font-medium text-slate-600">
+                    {!detailData
+                      ? 'Loading SHAP tree attributions...'
+                      : pred?.status === 'NO_DATA'
+                      ? 'SHAP attributions unavailable (NO_DATA).'
+                      : 'SHAP tree attributions unavailable for this observation mode.'}
+                  </p>
+                  {pred?.reason && (
+                    <p className="text-[10px] text-slate-400">{pred.reason}</p>
+                  )}
                 </div>
               )}
             </div>
