@@ -271,3 +271,72 @@ def test_mosdac_and_gpm_preserve_zero_rainfall_and_reject_invalid_timestamps():
             "timestamp": "invalid-date",
             "measurements": [{"district_id": 266, "precipitation_cal": 2.0}],
         })
+
+
+@pytest.mark.asyncio
+async def test_weather_service_429_http_date_no_semaphore_sleep_and_charges_limiter(monkeypatch):
+    """429 with HTTP-date Retry-After must set cooldown without sleeping inside semaphore, and 200 must charge open_meteo limiter."""
+    import asyncio
+    import httpx
+    from backend.app.ingestion.rate_limiter import get_rate_limiter
+    from backend.app.services import weather_service as ws
+
+    ws._WEATHER_CACHE.clear()
+    limiter = get_rate_limiter("open_meteo")
+    limiter.reset_usage()
+
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *args, **kwargs):
+        sleeps.append(delay)
+        if delay > 1.0:
+            return None
+        return await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", spy_sleep)
+    monkeypatch.setattr(ws.settings, "OPEN_METEO_RETRIES", 2)
+
+    calls = 0
+
+    class DummyResp:
+        def __init__(self, status_code, headers=None, payload=None):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    async def fake_get(self, url, **kwargs):
+        nonlocal calls
+        calls += 1
+        return DummyResp(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    res = await ws.fetch_live_weather(27.3389, 88.6065)
+    assert res["status"] == "OFFLINE"
+    assert calls == 1  # Must not retry after 429 or fail parsing HTTP-date
+    assert all(d <= 1.0 for d in sleeps)  # Must not sleep Retry-After inside semaphore
+    assert limiter.calls_today == 1
+
+    # Second call within cooldown must short-circuit without HTTP call
+    res2 = await ws.fetch_live_weather(27.3389, 88.6065)
+    assert res2["status"] == "OFFLINE"
+    assert "cooldown" in res2["data_status"]["reason"].lower()
+    assert calls == 1
+
+    # Numeric Retry-After=120 must also not sleep inside semaphore
+    ws._WEATHER_CACHE.clear()
+
+    async def fake_get_num_429(self, url, **kwargs):
+        nonlocal calls
+        calls += 1
+        return DummyResp(429, headers={"Retry-After": "120"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get_num_429)
+    res3 = await ws.fetch_live_weather(26.14, 91.73)
+    assert res3["status"] == "OFFLINE"
+    assert all(d <= 1.0 for d in sleeps)
+    ws._WEATHER_CACHE.clear()
