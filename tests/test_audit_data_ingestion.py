@@ -422,3 +422,38 @@ async def test_open_meteo_source_respects_offline_cooldown_and_normalizes_distri
     assert forecast_recs[0]["district_id"] == 266
     # 2026-09-21T00:00:00+05:30 == 2026-09-20T18:30:00+00:00
     assert forecast_recs[0]["observation_time"] == datetime(2026, 9, 20, 18, 30, 0, tzinfo=timezone.utc)
+
+
+def test_usgs_null_depth_and_batch_duplicate_event_id(isolated_db):
+    """USGS null depth must normalize to None without TypeError, and batch duplicate IDs must not raise IntegrityError."""
+    from backend.app.ingestion.sources.seismic.usgs_earthquake import UsgsEarthquakeSource
+    from backend.app.models.db_models import HazardEvent
+
+    src = UsgsEarthquakeSource()
+    long_id_prefix = "usgs_" + "x" * 55
+    payload = {
+        "features": [
+            {
+                "id": long_id_prefix + "_1",
+                "properties": {"mag": 4.8, "place": "Sikkim", "time": 1726833600000},
+                "geometry": {"coordinates": [88.6, 27.3, None]},
+            },
+            {
+                "id": long_id_prefix + "_2",  # Collides after [:50] truncation in store()
+                "properties": {"mag": 5.1, "place": "Sikkim", "time": 1726833700000},
+                "geometry": {"coordinates": [88.6, 27.3, 12.4]},
+            },
+        ]
+    }
+
+    records = src.normalize(payload)
+    assert len(records) == 2
+    assert records[0]["depth_km"] is None
+    assert records[1]["depth_km"] == 12.4
+
+    stored = src.store(records, isolated_db)
+    assert stored == 2
+    evt = isolated_db.query(HazardEvent).filter(HazardEvent.id == long_id_prefix[:50]).first()
+    assert evt is not None
+    assert evt.magnitude == 5.1
+    assert evt.depth_km == 12.4
