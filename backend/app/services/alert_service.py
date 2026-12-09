@@ -16,7 +16,7 @@ from backend.app.models.db_models import Alert, District
 logger = logging.getLogger(__name__)
 
 _ALERTS: List[Dict[str, Any]] = []
-_ID_SEQ = itertools.count(1)
+_ID_SEQ = itertools.count(1_000_001)
 _LOCK = threading.Lock()
 
 COOLDOWN_HOURS = 4
@@ -48,6 +48,27 @@ def _ensure_utc(dt: Optional[datetime]) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _parse_iso_utc(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _ensure_utc(value)
+    if isinstance(value, str):
+        try:
+            return _ensure_utc(datetime.fromisoformat(value))
+        except ValueError:
+            return None
+    return None
+
+
+def _memory_alert_copy(item: Dict[str, Any]) -> Dict[str, Any]:
+    copied = {k: v for k, v in item.items() if not k.startswith("_")}
+    if "district" not in copied or copied["district"] is None:
+        copied["district"] = copied.get("location_name")
+    copied["severity"] = (copied.get("severity") or "WARNING").strip().upper() or "WARNING"
+    return copied
+
+
 def _db_row_to_dict(row: Alert, district_obj: Optional[District]) -> Dict[str, Any]:
     issued = _ensure_utc(row.issued_at)
     state_name = district_obj.state.name if (district_obj and district_obj.state) else "India"
@@ -72,6 +93,8 @@ def _db_row_to_dict(row: Alert, district_obj: Optional[District]) -> Dict[str, A
 
 
 def get_recent_alerts(limit: int = 10) -> List[Dict[str, Any]]:
+    if limit <= 0:
+        return []
     now = utcnow()
     db_alerts: List[Dict[str, Any]] = []
     try:
@@ -84,16 +107,33 @@ def get_recent_alerts(limit: int = 10) -> List[Dict[str, Any]]:
                 .all()
             )
             for row in rows:
+                if row.expires_at is not None and _ensure_utc(row.expires_at) <= now:
+                    continue
                 dist = db.query(District).filter(District.id == row.district_id).first()
                 db_alerts.append(_db_row_to_dict(row, dist))
     except Exception as exc:
         logger.debug("DB alert read fallback to memory: %s", exc)
 
-    if db_alerts:
-        return db_alerts[:limit]
-
+    mem_alerts: List[Dict[str, Any]] = []
     with _LOCK:
-        return list(_ALERTS[:limit])
+        for item in _ALERTS:
+            if not item.get("is_active", True):
+                continue
+            exp_dt = _parse_iso_utc(item.get("expires_at"))
+            if exp_dt is not None and exp_dt <= now:
+                continue
+            mem_alerts.append(_memory_alert_copy(item))
+
+    if not mem_alerts:
+        return db_alerts[:limit]
+    if not db_alerts:
+        combined = mem_alerts
+    else:
+        combined = db_alerts + mem_alerts
+
+    epoch_min = datetime.min.replace(tzinfo=timezone.utc)
+    combined.sort(key=lambda a: _parse_iso_utc(a.get("created_at")) or epoch_min, reverse=True)
+    return combined[:limit]
 
 
 def create_alert(
@@ -108,8 +148,9 @@ def create_alert(
 ) -> Dict[str, Any]:
     """Create and persist an alert with 4-hour cooldown deduplication & severity escalation."""
     now = utcnow()
-    sev_upper = (severity or "WARNING").upper()
-    cap_id = f"IN-LANDSAFE-{location_id}-{hazard_type.upper().replace(' ', '-')}-{int(now.timestamp())}-{uuid.uuid4().hex[:6]}"
+    sev_upper = (severity or "WARNING").strip().upper() or "WARNING"
+    hazard_clean = (hazard_type or "Landslide").strip() or "Landslide"
+    cap_id = f"IN-LANDSAFE-{location_id}-{hazard_clean.upper().replace(' ', '-')}-{int(now.timestamp())}-{uuid.uuid4().hex[:6]}"
     expires_at = now + timedelta(hours=EXPIRY_HOURS)
     cooldown_until = now + timedelta(hours=COOLDOWN_HOURS)
 
@@ -122,7 +163,7 @@ def create_alert(
                     db.query(Alert)
                     .filter(
                         Alert.district_id == location_id,
-                        Alert.hazard_type == hazard_type,
+                        Alert.hazard_type == hazard_clean,
                         Alert.is_active == True,
                         Alert.cooldown_until > now,
                     )
@@ -139,7 +180,7 @@ def create_alert(
 
                 row = Alert(
                     district_id=location_id,
-                    hazard_type=hazard_type,
+                    hazard_type=hazard_clean,
                     severity=sev_upper,
                     title=title,
                     message_en=message,
@@ -163,8 +204,9 @@ def create_alert(
         "location_id": location_id,
         "location_name": location_name,
         "state": state,
-        "hazard_type": hazard_type,
-        "severity": severity,
+        "district": location_name,
+        "hazard_type": hazard_clean,
+        "severity": sev_upper,
         "title": title,
         "message": message,
         "cap_identifier": cap_id,
@@ -174,10 +216,36 @@ def create_alert(
         "is_read": False,
         "inputs": inputs or {},
         "advisory": ADVISORY_NOTICE,
+        "_cooldown_until": cooldown_until.isoformat(),
     }
     with _LOCK:
+        active_matches = [
+            item for item in _ALERTS
+            if item.get("location_id") == location_id
+            and item.get("hazard_type") == hazard_clean
+            and item.get("is_active", True)
+            and (_parse_iso_utc(item.get("expires_at")) is None or _parse_iso_utc(item.get("expires_at")) > now)
+        ]
+        in_cooldown = None
+        for item in active_matches:
+            cd_dt = _parse_iso_utc(item.get("_cooldown_until") or item.get("cooldown_until"))
+            if cd_dt is None:
+                created_dt = _parse_iso_utc(item.get("created_at"))
+                cd_dt = (created_dt + timedelta(hours=COOLDOWN_HOURS)) if created_dt else None
+            if cd_dt is not None and cd_dt > now:
+                in_cooldown = item
+                break
+
+        if in_cooldown is not None:
+            existing_rank = SEVERITY_RANK.get((in_cooldown.get("severity") or "").upper(), 1)
+            new_rank = SEVERITY_RANK.get(sev_upper, 1)
+            if new_rank <= existing_rank:
+                return _memory_alert_copy(in_cooldown)
+
+        for item in active_matches:
+            item["is_active"] = False
         _ALERTS.insert(0, alert)
-    return alert
+    return _memory_alert_copy(alert)
 
 
 def reset_alerts() -> None:

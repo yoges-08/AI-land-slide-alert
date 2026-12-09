@@ -36,3 +36,94 @@ def test_severity_rank_includes_severe_and_extreme_escalation():
         assert a4["severity"] == "EXTREME"
     finally:
         alert_service.reset_alerts()
+
+
+def test_memory_alerts_merge_with_db_and_filter_expired():
+    """Memory fallback alerts (e.g. Sector- sites id>=789) must merge with DB alerts and exclude expired/inactive ones."""
+    alert_service.reset_alerts()
+    try:
+        # DB alert (district_id=266 exists in districts table)
+        db_alert = alert_service.create_alert(
+            266, "Gangtok", "Sikkim", "Landslide", "High", "Gangtok High", "Heavy rain"
+        )
+        # Memory fallback alert (id=789 is a Sector site not in districts table)
+        mem_alert = alert_service.create_alert(
+            789, "Sector-1", "Sikkim", "Landslide", "High", "Sector-1 High", "Slope saturation"
+        )
+        assert mem_alert["severity"] == "HIGH"
+        assert mem_alert["district"] == "Sector-1"
+        assert mem_alert["id"] != db_alert["id"]
+
+        recent = alert_service.get_recent_alerts(limit=10)
+        ids = {a["id"] for a in recent}
+        assert db_alert["id"] in ids
+        assert mem_alert["id"] in ids
+
+        # Inject an expired alert and an inactive alert directly into memory store
+        expired_time = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        with alert_service._LOCK:
+            alert_service._ALERTS.append({
+                "id": 999901,
+                "location_id": 790,
+                "location_name": "Sector-2",
+                "state": "Sikkim",
+                "district": "Sector-2",
+                "hazard_type": "Landslide",
+                "severity": "HIGH",
+                "title": "Expired Alert",
+                "message": "Old",
+                "created_at": (datetime.now(timezone.utc) - timedelta(hours=13)).isoformat(),
+                "expires_at": expired_time,
+                "is_active": True,
+                "is_read": False,
+            })
+            alert_service._ALERTS.append({
+                "id": 999902,
+                "location_id": 791,
+                "location_name": "Sector-3",
+                "state": "Sikkim",
+                "district": "Sector-3",
+                "hazard_type": "Landslide",
+                "severity": "HIGH",
+                "title": "Inactive Alert",
+                "message": "Closed",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "expires_at": (datetime.now(timezone.utc) + timedelta(hours=11)).isoformat(),
+                "is_active": False,
+                "is_read": False,
+            })
+
+        recent_after = alert_service.get_recent_alerts(limit=10)
+        ids_after = {a["id"] for a in recent_after}
+        assert 999901 not in ids_after
+        assert 999902 not in ids_after
+    finally:
+        alert_service.reset_alerts()
+
+
+def test_memory_alerts_dedupe_and_escalate_within_cooldown():
+    """Memory fallback alerts must deduplicate same/lower severity and escalate higher severity."""
+    alert_service.reset_alerts()
+    try:
+        a1 = alert_service.create_alert(
+            789, "Sector-1", "Sikkim", "Landslide", "advisory", "Advisory", "Rain 65mm"
+        )
+        assert a1["severity"] == "ADVISORY"
+        # Same/lower severity inside cooldown is deduplicated
+        a2 = alert_service.create_alert(
+            789, "Sector-1", "Sikkim", "Landslide", "LOW", "Low", "Rain 50mm"
+        )
+        assert a2["id"] == a1["id"]
+
+        # Higher severity escalates and deactivates previous
+        a3 = alert_service.create_alert(
+            789, "Sector-1", "Sikkim", "Landslide", "CRITICAL", "Critical", "Rain 140mm"
+        )
+        assert a3["id"] != a1["id"]
+        assert a3["severity"] == "CRITICAL"
+        active = alert_service.get_recent_alerts(limit=10)
+        assert len(active) == 1
+        assert active[0]["id"] == a3["id"]
+    finally:
+        alert_service.reset_alerts()
+
