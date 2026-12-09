@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
 from backend.app.core.freshness import utcnow
-from backend.app.ingestion.base import BaseSource, SourceFetchError, SourceValidationError
+from backend.app.ingestion.base import BaseSource, SourceFetchError, SourceValidationError, parse_iso_utc
 from backend.app.services.satellite_service import (
     _fetch_nasa_firms_fire,
     _fetch_sentinel1_sar,
@@ -16,15 +16,10 @@ from backend.app.services.satellite_service import (
 logger = logging.getLogger(__name__)
 
 
-def _parse_dt(val: Any) -> datetime:
-    if isinstance(val, datetime):
-        return val
-    if isinstance(val, str) and val:
-        try:
-            return datetime.fromisoformat(val.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    return utcnow()
+def _parse_dt(val: Any, source_id: str = "SATELLITE") -> datetime:
+    if val is None or (isinstance(val, str) and not val.strip()):
+        return utcnow()
+    return parse_iso_utc(val, source_id)
 
 
 class CopernicusSentinel2Source(BaseSource):
@@ -65,7 +60,7 @@ class CopernicusSentinel2Source(BaseSource):
             "district_id": int(raw_data.get("_district_id", 266)),
             "source_id": self.source_id,
             "granule_id": raw_data.get("granule_id", f"S2L2A-{utcnow().strftime('%Y%m%d')}"),
-            "capture_time": _parse_dt(raw_data.get("observed_at")),
+            "capture_time": _parse_dt(raw_data.get("observed_at"), self.source_id),
             "ndvi": raw_data.get("vegetation_index"),
             "bare_soil_index": raw_data.get("bare_soil_pct"),
             "quality_flag": "NOMINAL",
@@ -119,7 +114,7 @@ class CopernicusSentinel1Source(BaseSource):
             "district_id": int(raw_data.get("_district_id", 266)),
             "source_id": self.source_id,
             "granule_id": raw_data.get("granule_id", f"S1GRD-{utcnow().strftime('%Y%m%d')}"),
-            "capture_time": _parse_dt(raw_data.get("observed_at")),
+            "capture_time": _parse_dt(raw_data.get("observed_at"), self.source_id),
             "snow_cover_fraction": raw_data.get("snow_cover_pct"),
             "snowmelt_mm_day": raw_data.get("snowmelt_rate"),
             "sar_inundation_km2": 1.0 if raw_data.get("flood_extent_flag") else 0.0,
@@ -172,12 +167,14 @@ class NasaFirmsSource(BaseSource):
 
     def normalize(self, raw_data: Any) -> List[Dict[str, Any]]:
         self.validate(raw_data)
+        fire_detected = bool(raw_data.get("fire_detected"))
         return [{
             "district_id": int(raw_data.get("district_id", 266)),
             "source_id": self.source_id,
             "granule_id": f"FIRMS-{utcnow().strftime('%Y%m%d%H')}",
-            "capture_time": _parse_dt(raw_data.get("observed_at")),
-            "quality_flag": "NOMINAL",
+            "capture_time": _parse_dt(raw_data.get("observed_at"), self.source_id),
+            "fire_detected": fire_detected,
+            "quality_flag": "FIRE_DETECTED" if fire_detected else "NOMINAL",
         }]
 
     def store(self, records: List[Dict[str, Any]], db: Session) -> int:
@@ -185,6 +182,10 @@ class NasaFirmsSource(BaseSource):
             return 0
         from backend.app.models.db_models import SatelliteObservation
         for r in records:
-            db.add(SatelliteObservation(**r))
+            row = dict(r)
+            fire_detected = row.pop("fire_detected", None)
+            if fire_detected is True and row.get("quality_flag", "NOMINAL") == "NOMINAL":
+                row["quality_flag"] = "FIRE_DETECTED"
+            db.add(SatelliteObservation(**row))
         db.commit()
         return len(records)

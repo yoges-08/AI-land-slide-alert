@@ -457,3 +457,32 @@ def test_usgs_null_depth_and_batch_duplicate_event_id(isolated_db):
     assert evt is not None
     assert evt.magnitude == 5.1
     assert evt.depth_km == 12.4
+
+
+def test_nasa_firms_source_preserves_fire_detected_and_rejects_bad_timestamp(isolated_db):
+    """NasaFirmsSource.normalize() must preserve fire_detected, store cleanly, and reject invalid timestamps."""
+    from backend.app.ingestion.base import SourceValidationError
+    from backend.app.ingestion.sources.satellite.copernicus_sentinel import NasaFirmsSource
+    from backend.app.models.db_models import SatelliteObservation
+
+    src = NasaFirmsSource()
+    records = src.normalize({
+        "district_id": 266,
+        "fire_detected": True,
+        "observed_at": "2026-09-20T12:00:00Z",
+    })
+    assert len(records) == 1
+    assert records[0]["fire_detected"] is True
+
+    stored = src.store(records, isolated_db)
+    assert stored == 1
+    row = isolated_db.query(SatelliteObservation).filter(SatelliteObservation.source_id == "NASA_FIRMS").first()
+    assert row is not None
+    assert row.quality_flag == "FIRE_DETECTED"
+
+    with pytest.raises(SourceValidationError):
+        src.normalize({
+            "district_id": 266,
+            "fire_detected": False,
+            "observed_at": "not-a-valid-timestamp",
+        })
