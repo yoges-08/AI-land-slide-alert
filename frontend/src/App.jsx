@@ -18,6 +18,9 @@ import NotificationPanel from './components/NotificationPanel';
 import EvacuationPanel from './components/EvacuationPanel';
 import DisclaimerFooter from './components/DisclaimerFooter';
 import DataSourceTag from './components/DataSourceTag';
+import {
+  mergeLocationDetail,
+} from './utils/hazardHelpers';
 
 import {
   fetchLocations,
@@ -262,24 +265,15 @@ export default function App() {
         setLiveWeather(detail.weather);
       }
       if (detail.location) {
+        const syncedId = detail.location.id ?? locId;
+        setLocations((prev) =>
+          (prev || []).map((item) =>
+            item && item.id === syncedId ? mergeLocationDetail(item, detail) : item
+          )
+        );
         setSelectedLocation((prev) => {
           if (activeReqRef.current !== reqId) return prev;
-          return {
-            ...(prev || locObj || detail.location),
-            ...detail.location,
-            vegetation_index: detail.satellite?.vegetation_index ?? prev?.vegetation_index,
-            bare_soil_pct: detail.satellite?.bare_soil_pct ?? prev?.bare_soil_pct,
-            snow_cover_pct: detail.satellite?.snow_cover_pct ?? prev?.snow_cover_pct,
-            satellite_source: detail.satellite?.source ?? prev?.satellite_source,
-            fire_detected: detail.satellite?.fire_detected ?? prev?.fire_detected,
-            hazard_index: detail.prediction?.hazard_index ?? prev?.hazard_index,
-            risk_category: detail.prediction?.risk_category ?? prev?.risk_category,
-            key_risk_factors: detail.prediction?.key_risk_factors ?? prev?.key_risk_factors,
-            factor_of_safety: detail.prediction?.factor_of_safety ?? prev?.factor_of_safety,
-            model_uncertainty: detail.prediction?.model_uncertainty ?? prev?.model_uncertainty,
-            risk_source: detail.prediction?.status === 'DEGRADED' ? 'DEGRADED_SATELLITE' : (detail.prediction?.hazard_index != null ? 'LIVE_MODEL' : prev?.risk_source),
-            risk_note: detail.prediction?.reason || (detail.prediction?.hazard_index != null ? 'Model prediction' : prev?.risk_note),
-          };
+          return mergeLocationDetail(prev || locObj || detail.location, detail);
         });
       }
     } catch (err) {

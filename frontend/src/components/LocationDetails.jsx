@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import RiskFactorBar from './RiskFactorBar';
 import DataSourceTag from './DataSourceTag';
+import { computeLocationRiskState } from '../utils/hazardHelpers';
 
 export default function LocationDetails({
   location,
@@ -45,10 +46,14 @@ export default function LocationDetails({
   const slope = location.slope != null ? location.slope.toFixed(0) : '--';
   const soilType = location.soil_type || 'Unclassified';
   const rain24h = liveWeather?.rainfall_24h ?? location.rainfall_24h;
-  const hazardVal = prediction?.hazard_index ?? location.hazard_index ?? location.risk_probability;
-  const hasPrediction = location.has_prediction !== false && hazardVal != null;
-  const prob = hazardVal != null ? Math.round(hazardVal * 100) : null;
-  const rawCategory = prediction?.risk_category || location.risk_category;
+  const {
+    isNoData,
+    hasPrediction,
+    prob,
+    rawCategory,
+    reasons,
+    fireHotspotLabel,
+  } = computeLocationRiskState(location, prediction, liveWeather);
   let category = 'Low Risk';
   let badgeTheme = {
     bg: 'bg-emerald-50/90',
@@ -100,14 +105,8 @@ export default function LocationDetails({
   // Plain-language "Why is this risky?" explanation generator
   const getRiskExplanation = () => {
     if (!hasPrediction || prob == null) {
-      return 'Awaiting active weather and earth observation triggers.';
+      return prediction?.reason || location.risk_note || 'Awaiting active weather and earth observation triggers.';
     }
-    const reasons = [];
-    if (Number(slope) >= 28) reasons.push(`steep slope (${slope}°)`);
-    if (Number(rain24h) >= 40) reasons.push(`saturated rainfall (${rain24h} mm/24h)`);
-    else if (Number(rain24h) > 10) reasons.push(`active rain (${rain24h} mm)`);
-    if (Number(location.bare_soil_pct) >= 25) reasons.push(`exposed bare soil (${location.bare_soil_pct}%)`);
-    if (Number(elevation) >= 1200) reasons.push(`high mountain terrain (${elevation} m)`);
 
     if (reasons.length === 0) {
       return prob >= 60
@@ -119,10 +118,12 @@ export default function LocationDetails({
     return `${category} mainly because of: ${reasons.slice(0, 3).join(', ')}.`;
   };
 
-  const floodCategory = prediction?.flood_risk_category || location.flood_risk_category || 'Low Risk';
-  const factors = prediction?.key_risk_factors || location.key_risk_factors || null;
-  const factorOfSafety = prediction?.factor_of_safety ?? location.factor_of_safety;
-  const modelUncertainty = prediction?.model_uncertainty ?? location.model_uncertainty;
+  const floodCategory = isNoData
+    ? 'NO DATA'
+    : (prediction?.flood_risk_category || location.flood_risk_category || 'NO DATA');
+  const factors = isNoData ? null : (prediction?.key_risk_factors || location.key_risk_factors || null);
+  const factorOfSafety = isNoData ? null : (prediction?.factor_of_safety ?? location.factor_of_safety);
+  const modelUncertainty = isNoData ? null : (prediction?.model_uncertainty ?? location.model_uncertainty);
   const imageSrc = location.image_url || 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=500&auto=format&fit=crop&q=60';
 
   return (
@@ -160,7 +161,11 @@ export default function LocationDetails({
               District: <span className="text-slate-800 font-semibold">{district}</span> • {state}
             </p>
           </div>
-          <DataSourceTag source={location.satellite_source || 'NASA/Copernicus'} isSample={location.is_sample_data} />
+          <DataSourceTag
+            source={location.satellite_source || 'NASA/Copernicus'}
+            status={location.satellite_status}
+            isSample={location.is_sample_data}
+          />
         </div>
 
         {/* Risk Probability Banner with Dynamic Category Styling */}
@@ -196,7 +201,7 @@ export default function LocationDetails({
             <div>
               <span className="text-xs font-bold text-slate-700 block">Awaiting Trigger / Observation</span>
               <p className="text-[10px] text-slate-500 leading-tight mt-0.5">
-                Zero-fabrication policy: Real-time hazard scoring requires confirmed meteorological & satellite feeds.
+                {prediction?.reason || (isNoData ? location.risk_note : null) || 'Zero-fabrication policy: Real-time hazard scoring requires confirmed meteorological & satellite feeds.'}
               </p>
             </div>
           </div>
@@ -300,7 +305,7 @@ export default function LocationDetails({
               Vegetation (NDVI): <span className="font-semibold text-slate-900">{location.vegetation_index != null ? location.vegetation_index : '--'}</span>
             </div>
             <div className="bg-slate-50 px-2 py-1 rounded text-slate-600">
-              Fire Hotspot: <span className="font-semibold text-slate-900">{location.fire_detected ? 'Active Fire' : location.fire_detected === false ? 'None' : (location.farm_change_flag ? 'Farm Detected' : 'None')}</span>
+              Fire Hotspot: <span className="font-semibold text-slate-900">{fireHotspotLabel}</span>
             </div>
           </div>
         </div>
