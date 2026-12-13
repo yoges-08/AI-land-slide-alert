@@ -1,0 +1,249 @@
+{
+  "location": {
+    "id": 1,
+    "name": "Anantnag",
+    "district": "Anantnag",
+    "state": "Jammu and Kashmir",
+    "latitude": 33.7311,
+    "longitude": 75.1487,
+    "slope": 22.0,
+    "elevation": 1600.0
+  },
+  "target_shelter": {
+    "id": "shelter-local-anantnag-3",
+    "name": "Anantnag Civil Defense Transit Camp (Estimated)",
+    "type": "Estimated Local Assembly Placeholder — Verify with District Collector",
+    "lat": 33.7061,
+    "lng": 75.0967,
+    "district": "Anantnag",
+    "state": "Jammu and Kashmir",
+    "distance_km": 5.56,
+    "estimated_minutes": 15,
+    "capacity": 400,
+    "contact": "1070 (State Control)",
+    "facilities": [
+      "Clean Drinking Water",
+      "Solar Backup Power",
+      "Child Care Tent"
+    ],
+    "verified": false,
+    "provenance": "ESTIMATED_LOCAL_PLACEHOLDER"
+  },
+  "available_shelters": [
+    {
+      "id": "shelter-local-anantnag-3",
+      "name": "Anantnag Civil Defense Transit Camp (Estimated)",
+      "type": "Estimated Local Assembly Placeholder — Verify with District Collector",
+      "lat": 33.7061,
+      "lng": 75.0967,
+      "district": "Anantnag",
+      "state": "Jammu and Kashmir",
+      "distance_km": 5.56,
+      "estimated_minutes": 15,
+      "capacity": 400,
+      "contact": "1070 (State Control)",
+      "facilities": [
+        "Clean Drinking Water",
+        "Solar Backup Power",
+        "Child Care Tent"
+      ],
+      "verified": false,
+      "provenance": "ESTIMATED_LOCAL_PLACEHOLDER"
+    },
+    {
+      "id": "shelter-local-anantnag-2",
+      "name": "Anantnag High-Ground Community Relief Shelter (Estimated)",
+      "type": "Estimated Local Assembly Placeholder — Verify with District Collector",
+      "lat": 33.7661,
+      "lng": 75.1037,
+      "district": "Anantnag",
+      "state": "Jammu and Kashmir",
+      "distance_km": 5.7,
+      "estimated_minutes": 15,
+      "capacity": 550,
+      "contact": "112 (ERSS)",
+      "facilities": [
+        "First Aid Station",
+        "Thermal Blankets",
+        "Dry Rations"
+      ],
+      "verified": false,
+      "provenance": "ESTIMATED_LOCAL_PLACEHOLDER"
+    },
+    {
+      "id": "shelter-local-anantnag-1",
+      "name": "Anantnag District Emergency Operations Center & NDRF Base (Estimated)",
+      "type": "Estimated Local Assembly Placeholder — Verify with District Collector",
+      "lat": 33.6891,
+      "lng": 75.1867,
+      "district": "Anantnag",
+      "state": "Jammu and Kashmir",
+      "distance_km": 5.85,
+      "estimated_minutes": 16,
+      "capacity": 850,
+      "contact": "1077 / 1078 (NDRF)",
+      "facilities": [
+        "Medical Triage",
+        "Emergency Generator",
+        "Clean Water Stock",
+        "Satellite Uplink"
+      ],
+      "verified": false,
+      "provenance": "ESTIMATED_LOCAL_PLACEHOLDER"
+    },
+    {
+      "id": "shelter-mandi-1",
+      "name": "Mandi SDRF Rapid Response Center",
+      "type": "SDRF Battalion Post",
+      "lat": 31.708,
+      "lng": 76.932,
+      "district": "Mandi",
+      "state": "Himachal Pradesh",
+      "capacity": 600,
+      "contact": "01905-226201",
+      "facilities": [
+        "Rescue Boats",
+        "Helipad",
+        "Medical Post"
+      ],
+      "distance_km": 280.06,
+      "estimated_minutes": 784
+    }
+  ],
+  "primary_route": {
+    "coordinates": [
+      [
+        33.7311,
+        75.1487
+      ],
+      [
+        33.73412,
+        75.14644
+      ],
+      [
+        33.7364,
+        75.14403
+      ],
+      [
+        33.73734,
+        75.14136
+      ],
+      [
+        33.73662,
+        75.13829
+      ],
+      [
+        33.73427,
+        75.13476
+      ],
+      [
+        33.7306,
+        75.1307
+      ],
+      [
+        33.72611,
+        75.12609
+      ],
+      [
+        33.72136,
+        75.12096
+      ],
+      [
+        33.71684,
+        75.11536
+      ],
+      [
+        33.7128,
+        75.10937
+      ],
+      [
+        33.70929,
+        75.1031
+      ],
+      [
+        33.7061,
+        75.0967
+      ]
+    ],
+    "distance_km": 5.56,
+    "estimated_minutes": 15,
+    "road_type": "Primary Valley Bypass (State Highway)",
+    "clearance_status": "UNVERIFIED — CHECK LOCAL AUTHORITIES",
+    "isAlternative": false
+  },
+  "alternative_route": {
+    "coordinates": [
+      [
+        33.7311,
+        75.1487
+      ],
+      [
+        33.72136,
+        75.14126
+      ],
+      [
+        33.71274,
+        75.13403
+      ],
+      [
+        33.70612,
+        75.12721
+      ],
+      [
+        33.70198,
+        75.12097
+      ],
+      [
+        33.7003,
+        75.11544
+      ],
+      [
+        33.7006,
+        75.1107
+      ],
+      [
+        33.70213,
+        75.10678
+      ],
+      [
+        33.70404,
+        75.10364
+      ],
+      [
+        33.70562,
+        75.10121
+      ],
+      [
+        33.70646,
+        75.09937
+      ],
+      [
+        33.70652,
+        75.09793
+      ],
+      [
+        33.7061,
+        75.0967
+      ]
+    ],
+    "distance_km": 6.9,
+    "estimated_minutes": 19,
+    "road_type": "Secondary Ridge Corridor",
+    "clearance_status": "ADVISORY ONLY — MONITORED",
+    "isAlternative": true
+  },
+  "evacuation_instructions": [
+    "1. Proceed immediately along designated State Highway valley bypass corridor.",
+    "2. Avoid unpaved dirt tracks, culvert bottlenecks, and active runoff riverbeds.",
+    "3. Maintain 50m separation from steep cliff faces (>35°).",
+    "4. Report to the Assembly Base Triage Officer upon arrival."
+  ],
+  "avoid_zones": [
+    "Steep talus slopes with active runoff channels",
+    "Riverbank floodplains and low-lying bridge underpasses"
+  ],
+  "whatsapp_share_text": "🚨 *LANDSAFE-NER EMERGENCY EVACUATION PLAN*\n⚠️ Hazard Alert: Extreme Landslide Risk at Anantnag (Anantnag)\n🛡️ Primary Safe Shelter: Anantnag Civil Defense Transit Camp (Estimated)\n📍 Distance: 5.56 km (~15 mins)\n📞 Emergency Helpline: 1070 (State Control)\n🛣️ Safe Corridor: Follow State Highway valley bypass. Avoid riverbank roads.\nOfficial guidance: Follow IMD / NDMA / District Disaster Cell.",
+  "emergency_helpline": "NDRF 1078 / ERSS 112 / State Control 1070",
+  "disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:24.985370+00:00"
+}

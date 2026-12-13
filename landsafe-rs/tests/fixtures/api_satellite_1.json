@@ -1,0 +1,17 @@
+{
+  "location_id": 1,
+  "location_name": "Anantnag",
+  "district": "Anantnag",
+  "state": "Jammu and Kashmir",
+  "snow_cover_pct": null,
+  "snowmelt_rate": null,
+  "bare_soil_pct": null,
+  "vegetation_index": null,
+  "farm_change_flag": null,
+  "flood_extent_flag": null,
+  "fire_detected": null,
+  "bhoonidhi_scene": null,
+  "source": "pending — ISRO Bhoonidhi / NISAR / Sentinel-1 / Resourcesat / Sentinel-2 (M4)",
+  "last_updated": null,
+  "disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here."
+}

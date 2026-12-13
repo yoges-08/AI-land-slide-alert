@@ -1,0 +1,137 @@
+{
+  "title": "LANDSAFE-NER Hazard Assessment — Anantnag, Anantnag, Jammu and Kashmir",
+  "generated_at": "2026-12-13T12:36:25.041012+00:00",
+  "advisory_notice": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "location_metadata": {
+    "id": 1,
+    "name": "Anantnag",
+    "district": "Anantnag",
+    "state": "Jammu and Kashmir",
+    "lgd_code": 1,
+    "lgd_state_code": 1,
+    "latitude": 33.7311,
+    "longitude": 75.1487,
+    "elevation": 1600.0,
+    "slope": 22.0,
+    "soil_type": "Clay Loam",
+    "geology": "Sedimentary",
+    "coverage_tier": "FULL_HAZARD_MONITORING",
+    "has_prediction": true,
+    "geometry_status": "AVAILABLE",
+    "terrain_provenance": "ESTIMATED / HEURISTIC — pending Copernicus GLO-30 DEM ingestion (see ARCHITECTURE.md)",
+    "image_url": "https://images.unsplash.com/photo-1595815771614-ade9d652a65d?w=600&auto=format&fit=crop&q=70",
+    "provenance": "CURATED_SEED",
+    "data_status": "NO_DATA"
+  },
+  "sources": {
+    "weather": {
+      "status": "FRESH",
+      "source": "open_meteo",
+      "liveness": "LATEST_AVAILABLE",
+      "observed_at": "2026-12-13T12:30:00+00:00",
+      "provenance": {
+        "source": "Open-Meteo",
+        "dataset_product_id": "open-meteo/forecast/v1",
+        "observed_at": "2026-12-13T12:30:00+00:00",
+        "received_at": "2026-12-13T12:36:23.290674+00:00",
+        "processed_at": "2026-12-13T12:36:23.291203+00:00",
+        "spatial_resolution": "~11 km (ground model, not satellite)",
+        "temporal_resolution": "hourly",
+        "licence": "Open-Meteo free tier, non-commercial",
+        "quality_flag": "GOOD"
+      }
+    },
+    "satellite": {
+      "status": "NO_DATA",
+      "source": "nisar_ssar",
+      "liveness": "LATEST_AVAILABLE",
+      "reason": "Satellite indices awaiting active provider imagery or credentials. Derived heuristics were removed in M0.",
+      "pending": "M4 ingestion: Bhoonidhi -> FIRMS -> INSAT-3D/3DR -> NISAR -> Resourcesat"
+    },
+    "model": "UNCALIBRATED"
+  },
+  "observed_weather": {
+    "temperature": 2.7,
+    "humidity": 60,
+    "wind_speed": 2.2,
+    "rainfall_1h": 0.0,
+    "rainfall_24h": 0.0,
+    "rainfall_24h_hours_counted": 24,
+    "rainfall_7d_cumulative": 22.7,
+    "weather_code": 2,
+    "condition_text": "Partly cloudy",
+    "observed_at": "2026-12-13T12:30:00+00:00"
+  },
+  "forecast": {
+    "issued_at": "2026-12-13T12:36:23.290674+00:00",
+    "days": [
+      {
+        "day": "Tomorrow",
+        "date": "2026-12-14",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 8.1,
+        "temp_min": -3.0,
+        "rainfall_mm": 0.3
+      },
+      {
+        "day": "Tue",
+        "date": "2026-12-15",
+        "is_forecast": true,
+        "condition": "Partly cloudy",
+        "icon": "CloudSun",
+        "temp_max": 8.1,
+        "temp_min": -3.3,
+        "rainfall_mm": 0.0
+      },
+      {
+        "day": "Wed",
+        "date": "2026-12-16",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 3.7,
+        "temp_min": -2.5,
+        "rainfall_mm": 2.8
+      },
+      {
+        "day": "Thu",
+        "date": "2026-12-17",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 5.1,
+        "temp_min": -3.3,
+        "rainfall_mm": 2.3
+      }
+    ]
+  },
+  "satellite_observations": {
+    "snow_cover_pct": null,
+    "snowmelt_rate": null,
+    "bare_soil_pct": null,
+    "vegetation_index": null,
+    "farm_change_flag": null,
+    "flood_extent_flag": null
+  },
+  "hazard_assessment": {
+    "hazard_index": 0.0656,
+    "risk_category": "Low",
+    "flood_index": 0.0244,
+    "factor_of_safety": 2.047,
+    "model_uncertainty": 0.0656,
+    "calibration": "UNCALIBRATED",
+    "note": "Unitless hazard index on [0,1]. NOT a probability, likelihood or confidence. The model was trained on synthetic, formula-derived labels and has never been validated against observed landslide events. Superseded in M6.",
+    "attribution": {
+      "rainfall_24h": -1.5227,
+      "bare_soil_pct": -0.5259,
+      "rainfall_7d_cumulative": -0.3267,
+      "latitude": 0.2996,
+      "rainfall_1h": -0.2153,
+      "distance_river": 0.1731
+    }
+  },
+  "advisory": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:25.041056+00:00"
+}

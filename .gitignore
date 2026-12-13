@@ -65,3 +65,7 @@ htmlcov/
 # More env variants
 .env.*
 !.env.example
+
+# Rust build artifacts
+landsafe-rs/target/
+landsafe-rs/**/*.rs.bk

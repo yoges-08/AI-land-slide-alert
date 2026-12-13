@@ -1,0 +1,64 @@
+{
+  "location_id": 1,
+  "name": "Anantnag",
+  "rainfall_trend_7d": [
+    {
+      "date": "Dec 07",
+      "iso_date": "2026-12-07",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 08",
+      "iso_date": "2026-12-08",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 09",
+      "iso_date": "2026-12-09",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 10",
+      "iso_date": "2026-12-10",
+      "rainfall_mm": 15.1
+    },
+    {
+      "date": "Dec 11",
+      "iso_date": "2026-12-11",
+      "rainfall_mm": 7.6
+    },
+    {
+      "date": "Dec 12",
+      "iso_date": "2026-12-12",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 13",
+      "iso_date": "2026-12-13",
+      "rainfall_mm": 0.0
+    }
+  ],
+  "db_observations": [],
+  "antecedent_saturation_index": null,
+  "nearby_hazard_events": [],
+  "data_status": {
+    "status": "FRESH",
+    "source": "open_meteo",
+    "liveness": "LATEST_AVAILABLE",
+    "observed_at": "2026-12-13T12:30:00+00:00",
+    "provenance": {
+      "source": "Open-Meteo",
+      "dataset_product_id": "open-meteo/forecast/v1",
+      "observed_at": "2026-12-13T12:30:00+00:00",
+      "received_at": "2026-12-13T12:36:23.290674+00:00",
+      "processed_at": "2026-12-13T12:36:23.291203+00:00",
+      "spatial_resolution": "~11 km (ground model, not satellite)",
+      "temporal_resolution": "hourly",
+      "licence": "Open-Meteo free tier, non-commercial",
+      "quality_flag": "GOOD"
+    }
+  },
+  "disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "advisory": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:24.947805+00:00"
+}

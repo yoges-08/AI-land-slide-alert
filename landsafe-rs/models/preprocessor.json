@@ -1,0 +1,585 @@
+{
+  "schema_version": 1,
+  "column_transformer_remainder": "drop",
+  "n_features_in": 20,
+  "n_features_out": 47,
+  "transformer_steps": [
+    {
+      "name": "num",
+      "type": "StandardScaler",
+      "columns": [
+        "rainfall_1h",
+        "rainfall_24h",
+        "rainfall_7d_cumulative",
+        "rainfall_intensity",
+        "slope",
+        "elevation",
+        "distance_road",
+        "distance_river",
+        "historical_landslides",
+        "snow_cover_pct",
+        "snowmelt_rate",
+        "bare_soil_pct",
+        "vegetation_index",
+        "latitude",
+        "longitude"
+      ],
+      "steps": [
+        {
+          "name": "scaler",
+          "type": "StandardScaler"
+        }
+      ],
+      "output_slice": [
+        0,
+        15
+      ]
+    },
+    {
+      "name": "cat",
+      "type": "OneHotEncoder",
+      "columns": [
+        "soil_type",
+        "land_cover",
+        "geology",
+        "aspect"
+      ],
+      "steps": [
+        {
+          "name": "encoder",
+          "type": "OneHotEncoder"
+        }
+      ],
+      "output_slice": [
+        15,
+        46
+      ]
+    },
+    {
+      "name": "bool",
+      "type": "FunctionTransformer",
+      "columns": [
+        "farm_change_flag"
+      ],
+      "steps": [
+        {
+          "name": "passthrough",
+          "type": "FunctionTransformer"
+        }
+      ],
+      "output_slice": [
+        46,
+        47
+      ]
+    }
+  ],
+  "numeric": {
+    "transformer_name": "num",
+    "columns": [
+      "rainfall_1h",
+      "rainfall_24h",
+      "rainfall_7d_cumulative",
+      "rainfall_intensity",
+      "slope",
+      "elevation",
+      "distance_road",
+      "distance_river",
+      "historical_landslides",
+      "snow_cover_pct",
+      "snowmelt_rate",
+      "bare_soil_pct",
+      "vegetation_index",
+      "latitude",
+      "longitude"
+    ],
+    "output_start_index": 0,
+    "output_count": 15,
+    "imputer": null,
+    "scaler": {
+      "type": "StandardScaler",
+      "with_mean": true,
+      "with_std": true,
+      "mean": [
+        8.616465,
+        64.354185,
+        187.48827666666665,
+        8.616465,
+        21.237916666666667,
+        935.67915,
+        411.56595000000004,
+        817.9369499999999,
+        0.8323333333333334,
+        3.1314166666666665,
+        0.22363000000000002,
+        40.52488333333333,
+        0.51468,
+        25.717008183333334,
+        92.76344585
+      ],
+      "scale": [
+        11.403530937993505,
+        77.93488850424507,
+        193.98403895294268,
+        11.403530937993505,
+        8.8141179380803,
+        854.5509778729476,
+        393.98525103815433,
+        798.2214492104918,
+        1.1121546155498743,
+        13.209506980191282,
+        1.107539505585843,
+        20.1549385797391,
+        0.21188431812351444,
+        2.1499575151720323,
+        2.712782595653912
+      ],
+      "var": [
+        130.04051785377501,
+        6073.846846169109,
+        37629.80736849679,
+        130.04051785377501,
+        77.68867502638889,
+        730257.373783611,
+        155224.37803559747,
+        637157.4819796976,
+        1.2368878888888888,
+        174.4910746597222,
+        1.2266437564333335,
+        406.22154915305555,
+        0.04489496426666666,
+        4.6223173170447,
+        7.359189411282777
+      ],
+      "n_features_in": 15,
+      "n_samples_seen": 6000
+    }
+  },
+  "categorical": {
+    "transformer_name": "cat",
+    "columns": [
+      "soil_type",
+      "land_cover",
+      "geology",
+      "aspect"
+    ],
+    "output_start_index": 15,
+    "output_count": 31,
+    "handle_unknown": "ignore",
+    "drop": null,
+    "sparse_output": false,
+    "categories_by_column": {
+      "soil_type": [
+        "Alluvial Loam",
+        "Clay Loam",
+        "Glacial Till",
+        "Humus Rich Loam",
+        "Lateritic Clay",
+        "Loam",
+        "Rocky Loam",
+        "Sandy Loam",
+        "Silty Loam"
+      ],
+      "land_cover": [
+        "Barren Rocky",
+        "Dense Forest",
+        "Open Forest",
+        "Settlement",
+        "Shrubland",
+        "Slope Agriculture"
+      ],
+      "geology": [
+        "Barail Sandstone",
+        "Disang Shale",
+        "Gneissic Complex",
+        "Granitic Gneiss",
+        "Phyllite & Schist",
+        "Quartzite & Phyllite",
+        "Sub-Himalayan Sandstone",
+        "Sylhet Trap & Limestone"
+      ],
+      "aspect": [
+        "E",
+        "N",
+        "NE",
+        "NW",
+        "S",
+        "SE",
+        "SW",
+        "W"
+      ]
+    },
+    "ordered_encoders": [
+      {
+        "column": "soil_type",
+        "categories": [
+          "Alluvial Loam",
+          "Clay Loam",
+          "Glacial Till",
+          "Humus Rich Loam",
+          "Lateritic Clay",
+          "Loam",
+          "Rocky Loam",
+          "Sandy Loam",
+          "Silty Loam"
+        ],
+        "output_start_index": 15,
+        "output_count": 9,
+        "output_feature_names": [
+          "soil_type_Alluvial Loam",
+          "soil_type_Clay Loam",
+          "soil_type_Glacial Till",
+          "soil_type_Humus Rich Loam",
+          "soil_type_Lateritic Clay",
+          "soil_type_Loam",
+          "soil_type_Rocky Loam",
+          "soil_type_Sandy Loam",
+          "soil_type_Silty Loam"
+        ]
+      },
+      {
+        "column": "land_cover",
+        "categories": [
+          "Barren Rocky",
+          "Dense Forest",
+          "Open Forest",
+          "Settlement",
+          "Shrubland",
+          "Slope Agriculture"
+        ],
+        "output_start_index": 24,
+        "output_count": 6,
+        "output_feature_names": [
+          "land_cover_Barren Rocky",
+          "land_cover_Dense Forest",
+          "land_cover_Open Forest",
+          "land_cover_Settlement",
+          "land_cover_Shrubland",
+          "land_cover_Slope Agriculture"
+        ]
+      },
+      {
+        "column": "geology",
+        "categories": [
+          "Barail Sandstone",
+          "Disang Shale",
+          "Gneissic Complex",
+          "Granitic Gneiss",
+          "Phyllite & Schist",
+          "Quartzite & Phyllite",
+          "Sub-Himalayan Sandstone",
+          "Sylhet Trap & Limestone"
+        ],
+        "output_start_index": 30,
+        "output_count": 8,
+        "output_feature_names": [
+          "geology_Barail Sandstone",
+          "geology_Disang Shale",
+          "geology_Gneissic Complex",
+          "geology_Granitic Gneiss",
+          "geology_Phyllite & Schist",
+          "geology_Quartzite & Phyllite",
+          "geology_Sub-Himalayan Sandstone",
+          "geology_Sylhet Trap & Limestone"
+        ]
+      },
+      {
+        "column": "aspect",
+        "categories": [
+          "E",
+          "N",
+          "NE",
+          "NW",
+          "S",
+          "SE",
+          "SW",
+          "W"
+        ],
+        "output_start_index": 38,
+        "output_count": 8,
+        "output_feature_names": [
+          "aspect_E",
+          "aspect_N",
+          "aspect_NE",
+          "aspect_NW",
+          "aspect_S",
+          "aspect_SE",
+          "aspect_SW",
+          "aspect_W"
+        ]
+      }
+    ]
+  },
+  "boolean": {
+    "transformer_name": "bool",
+    "columns": [
+      "farm_change_flag"
+    ],
+    "output_start_index": 46,
+    "output_count": 1,
+    "mode": "passthrough_int_float",
+    "transformer_type": "FunctionTransformer"
+  },
+  "sklearn_feature_names_out": [
+    "num__rainfall_1h",
+    "num__rainfall_24h",
+    "num__rainfall_7d_cumulative",
+    "num__rainfall_intensity",
+    "num__slope",
+    "num__elevation",
+    "num__distance_road",
+    "num__distance_river",
+    "num__historical_landslides",
+    "num__snow_cover_pct",
+    "num__snowmelt_rate",
+    "num__bare_soil_pct",
+    "num__vegetation_index",
+    "num__latitude",
+    "num__longitude",
+    "cat__soil_type_Alluvial Loam",
+    "cat__soil_type_Clay Loam",
+    "cat__soil_type_Glacial Till",
+    "cat__soil_type_Humus Rich Loam",
+    "cat__soil_type_Lateritic Clay",
+    "cat__soil_type_Loam",
+    "cat__soil_type_Rocky Loam",
+    "cat__soil_type_Sandy Loam",
+    "cat__soil_type_Silty Loam",
+    "cat__land_cover_Barren Rocky",
+    "cat__land_cover_Dense Forest",
+    "cat__land_cover_Open Forest",
+    "cat__land_cover_Settlement",
+    "cat__land_cover_Shrubland",
+    "cat__land_cover_Slope Agriculture",
+    "cat__geology_Barail Sandstone",
+    "cat__geology_Disang Shale",
+    "cat__geology_Gneissic Complex",
+    "cat__geology_Granitic Gneiss",
+    "cat__geology_Phyllite & Schist",
+    "cat__geology_Quartzite & Phyllite",
+    "cat__geology_Sub-Himalayan Sandstone",
+    "cat__geology_Sylhet Trap & Limestone",
+    "cat__aspect_E",
+    "cat__aspect_N",
+    "cat__aspect_NE",
+    "cat__aspect_NW",
+    "cat__aspect_S",
+    "cat__aspect_SE",
+    "cat__aspect_SW",
+    "cat__aspect_W",
+    "bool__farm_change_flag"
+  ],
+  "transformed_feature_names": [
+    "rainfall_1h",
+    "rainfall_24h",
+    "rainfall_7d_cumulative",
+    "rainfall_intensity",
+    "slope",
+    "elevation",
+    "distance_road",
+    "distance_river",
+    "historical_landslides",
+    "snow_cover_pct",
+    "snowmelt_rate",
+    "bare_soil_pct",
+    "vegetation_index",
+    "latitude",
+    "longitude",
+    "soil_type_Alluvial Loam",
+    "soil_type_Clay Loam",
+    "soil_type_Glacial Till",
+    "soil_type_Humus Rich Loam",
+    "soil_type_Lateritic Clay",
+    "soil_type_Loam",
+    "soil_type_Rocky Loam",
+    "soil_type_Sandy Loam",
+    "soil_type_Silty Loam",
+    "land_cover_Barren Rocky",
+    "land_cover_Dense Forest",
+    "land_cover_Open Forest",
+    "land_cover_Settlement",
+    "land_cover_Shrubland",
+    "land_cover_Slope Agriculture",
+    "geology_Barail Sandstone",
+    "geology_Disang Shale",
+    "geology_Gneissic Complex",
+    "geology_Granitic Gneiss",
+    "geology_Phyllite & Schist",
+    "geology_Quartzite & Phyllite",
+    "geology_Sub-Himalayan Sandstone",
+    "geology_Sylhet Trap & Limestone",
+    "aspect_E",
+    "aspect_N",
+    "aspect_NE",
+    "aspect_NW",
+    "aspect_S",
+    "aspect_SE",
+    "aspect_SW",
+    "aspect_W",
+    "farm_change_flag"
+  ],
+  "input_feature_schema": {
+    "mandatory_features": [
+      "rainfall_24h",
+      "slope",
+      "elevation"
+    ],
+    "ordered_training_columns": [
+      "rainfall_1h",
+      "rainfall_24h",
+      "rainfall_7d_cumulative",
+      "rainfall_intensity",
+      "slope",
+      "elevation",
+      "distance_road",
+      "distance_river",
+      "historical_landslides",
+      "snow_cover_pct",
+      "snowmelt_rate",
+      "bare_soil_pct",
+      "vegetation_index",
+      "latitude",
+      "longitude",
+      "soil_type",
+      "land_cover",
+      "geology",
+      "aspect",
+      "farm_change_flag"
+    ],
+    "fields": {
+      "rainfall_1h": {
+        "type": "float",
+        "required": false,
+        "default": 0.0,
+        "falsy_fallback": false
+      },
+      "rainfall_24h": {
+        "type": "float",
+        "required": true,
+        "default": null,
+        "falsy_fallback": false
+      },
+      "rainfall_7d_cumulative": {
+        "type": "float",
+        "required": false,
+        "default": 0.0,
+        "falsy_fallback": false
+      },
+      "rainfall_intensity": {
+        "type": "float",
+        "required": false,
+        "default": 0.0,
+        "falsy_fallback": false
+      },
+      "slope": {
+        "type": "float",
+        "required": true,
+        "default": null,
+        "falsy_fallback": false
+      },
+      "elevation": {
+        "type": "float",
+        "required": true,
+        "default": null,
+        "falsy_fallback": false
+      },
+      "distance_road": {
+        "type": "float",
+        "required": false,
+        "default": 200.0,
+        "falsy_fallback": false
+      },
+      "distance_river": {
+        "type": "float",
+        "required": false,
+        "default": 500.0,
+        "falsy_fallback": false
+      },
+      "historical_landslides": {
+        "type": "int",
+        "required": false,
+        "default": 0,
+        "falsy_fallback": false
+      },
+      "snow_cover_pct": {
+        "type": "float",
+        "required": false,
+        "default": 0.0,
+        "falsy_fallback": false
+      },
+      "snowmelt_rate": {
+        "type": "float",
+        "required": false,
+        "default": 0.0,
+        "falsy_fallback": false
+      },
+      "bare_soil_pct": {
+        "type": "float",
+        "required": false,
+        "default": 15.0,
+        "falsy_fallback": false
+      },
+      "vegetation_index": {
+        "type": "float",
+        "required": false,
+        "default": 0.65,
+        "falsy_fallback": false
+      },
+      "latitude": {
+        "type": "float",
+        "required": false,
+        "default": 26.0,
+        "falsy_fallback": false
+      },
+      "longitude": {
+        "type": "float",
+        "required": false,
+        "default": 92.0,
+        "falsy_fallback": false
+      },
+      "soil_type": {
+        "type": "string",
+        "required": false,
+        "default": "Loam",
+        "falsy_fallback": true
+      },
+      "land_cover": {
+        "type": "string",
+        "required": false,
+        "default": "Dense Forest",
+        "falsy_fallback": true
+      },
+      "geology": {
+        "type": "string",
+        "required": false,
+        "default": "Phyllite & Schist",
+        "falsy_fallback": true
+      },
+      "aspect": {
+        "type": "string",
+        "required": false,
+        "default": "N",
+        "falsy_fallback": true
+      },
+      "farm_change_flag": {
+        "type": "bool",
+        "required": false,
+        "default": false,
+        "falsy_fallback": false
+      }
+    },
+    "geotechnical_extra_fields": {
+      "is_1893_seismic_zone": {
+        "type": "int",
+        "required": false,
+        "default": 4,
+        "pga_map": {
+          "2": 0.1,
+          "3": 0.16,
+          "4": 0.24,
+          "5": 0.36
+        },
+        "pga_default": 0.2
+      }
+    }
+  }
+}

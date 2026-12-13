@@ -1,0 +1,28 @@
+{
+  "original_hazard_index": 0.0656,
+  "simulated_hazard_index": 0.3558,
+  "original_risk_category": "Low",
+  "simulated_risk_category": "Moderate",
+  "delta_index": 0.2902,
+  "simulated_flood_index": 0.0368,
+  "simulated_flood_category": "Low",
+  "factor_changes": {
+    "rainfall_24h": {
+      "original": 0.0,
+      "simulated": 50.0
+    },
+    "slope": {
+      "original": 22.0,
+      "simulated": 32.0
+    },
+    "snowmelt_rate": {
+      "original": null,
+      "simulated": null
+    },
+    "bare_soil_pct": {
+      "original": null,
+      "simulated": null
+    }
+  },
+  "disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here."
+}

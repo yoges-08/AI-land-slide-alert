@@ -1,0 +1,22 @@
+{
+  "reply": "### 🏔️ Multi-Hazard Intelligence Brief: **Anantnag**, Jammu and Kashmir\n\n**Timestamp:** 13 Dec 2026, 06:06 PM IST\n**Status:** 🟢 **LOW HAZARD**\n\n**Physical Geomorphology & Hazard Metrics:**\n- **Landslide Hazard Index (Uncalibrated):** **0.0656** (Low)\n- **Terrain Susceptibility Score:** 0.419/1.000 (Slope: 22.0°, Elev: 1600m)\n- **Factor of Safety (FoS):** 2.047\n- **Antecedent Saturation (ASI):** 12.55 mm (Normal)\n- **Observed 24h Rainfall:** 0.0 mm\n- **Flash Flood Category:** Low\n\n**Copernicus & NASA Satellite Telemetry:**\n- **Vegetation Index (NDVI):** No Data\n- **Bare Soil Fraction:** No Data\n- **NASA FIRMS Hotspots:** No Data\n- **Satellite Source:** pending — ISRO Bhoonidhi / NISAR / Sentinel-1 / Resourcesat / Sentinel-2 (M4)\n\n> **Advisory Disclaimer:** ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "sources": [
+    "LGD 788 Database",
+    "Open-Meteo Telemetry",
+    "XGBoost Hazard Model"
+  ],
+  "tools_used": [
+    "resolve_location",
+    "get_hazard_assessment",
+    "get_district_asi"
+  ],
+  "timestamp_ist": "13 Dec 2026, 06:06 PM IST",
+  "context_location": {
+    "name": "Anantnag",
+    "district": "Anantnag",
+    "state": "Jammu and Kashmir",
+    "latitude": 33.7311,
+    "longitude": 75.1487
+  },
+  "advisory": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here."
+}

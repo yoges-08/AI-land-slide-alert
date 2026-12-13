@@ -1,0 +1,8 @@
+{
+  "district_id": 1,
+  "antecedent_saturation_index": null,
+  "decay_factor": 0.85,
+  "window_days": 10,
+  "advisory": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:24.829028+00:00"
+}

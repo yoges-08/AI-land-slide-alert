@@ -1,0 +1,9 @@
+{
+  "status": "healthy",
+  "service": "LANDSAFE-NER API",
+  "mode": "production",
+  "checks": {
+    "database": true,
+    "model_loaded": true
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "nasa_gibs_truecolor": {
+    "name": "NASA GIBS True Colour (MODIS Terra)",
+    "type": "wmts",
+    "url_template": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{time}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg",
+    "time_dimension": "required",
+    "attribution": "NASA Global Imagery Browse Services (GIBS), EOSDIS",
+    "source": "NASA GIBS",
+    "licence": "NASA open data",
+    "format": "jpg",
+    "max_zoom": 9,
+    "status": "VERIFIED"
+  },
+  "isro_bhuvan_wms": {
+    "name": "ISRO Bhuvan LULC (india3)",
+    "type": "wms",
+    "url": "https://bhuvan-vec1.nrsc.gov.in/bhuvan/gwc/service/wms",
+    "layers": "india3",
+    "attribution": "ISRO / NRSC Bhuvan",
+    "source": "ISRO Bhuvan",
+    "licence": "UNCONFIRMED for the india3 layer",
+    "format": "image/png",
+    "status": "PENDING_VERIFICATION",
+    "enabled": false,
+    "note": "Toggle only, disabled by default. Licence for the india3 layer is unconfirmed and it must be served as a WMS request, not a slippy TileLayer."
+  },
+  "_pending_index_layers": {
+    "soil_moisture_flood_sar": {
+      "name": "SAR soil moisture / flood extent",
+      "primary": "NISAR S-SAR (Bhoonidhi)",
+      "fallback": "Copernicus Sentinel-1",
+      "status": "PENDING",
+      "milestone": "M4",
+      "blocker": "Bhoonidhi account approval"
+    },
+    "vegetation": {
+      "name": "Vegetation / land cover",
+      "primary": "Copernicus Sentinel-2",
+      "fallback": "Resourcesat LISS-3/4 (Bhoonidhi)",
+      "status": "OPERATIONAL",
+      "milestone": "M4",
+      "blocker": null
+    },
+    "rainfall_qpe": {
+      "name": "Satellite rainfall (QPE)",
+      "primary": "INSAT-3D/3DR IMSRA (MOSDAC)",
+      "fallback": "NASA GPM IMERG",
+      "status": "PENDING",
+      "milestone": "M3/M4",
+      "blocker": "MOSDAC account"
+    },
+    "fire_hotspots": {
+      "name": "Active fire hotspots",
+      "primary": "NASA FIRMS",
+      "fallback": null,
+      "status": "OPERATIONAL",
+      "milestone": "M4",
+      "blocker": null
+    }
+  }
+}

@@ -1,0 +1,178 @@
+{
+  "data_status": {
+    "status": "FRESH",
+    "source": "open_meteo",
+    "liveness": "LATEST_AVAILABLE",
+    "observed_at": "2026-12-13T12:30:00+00:00",
+    "provenance": {
+      "source": "Open-Meteo",
+      "dataset_product_id": "open-meteo/forecast/v1",
+      "observed_at": "2026-12-13T12:30:00+00:00",
+      "received_at": "2026-12-13T12:36:23.290674+00:00",
+      "processed_at": "2026-12-13T12:36:23.291203+00:00",
+      "spatial_resolution": "~11 km (ground model, not satellite)",
+      "temporal_resolution": "hourly",
+      "licence": "Open-Meteo free tier, non-commercial",
+      "quality_flag": "GOOD"
+    }
+  },
+  "status": "FRESH",
+  "source": "Open-Meteo",
+  "source_note": "Ground forecast model, cross-check only. Not a satellite source.",
+  "observed": {
+    "temperature": 2.7,
+    "humidity": 60,
+    "wind_speed": 2.2,
+    "rainfall_1h": 0.0,
+    "rainfall_24h": 0.0,
+    "rainfall_24h_hours_counted": 24,
+    "rainfall_7d_cumulative": 22.7,
+    "weather_code": 2,
+    "condition_text": "Partly cloudy",
+    "observed_at": "2026-12-13T12:30:00+00:00"
+  },
+  "forecast": {
+    "issued_at": "2026-12-13T12:36:23.290674+00:00",
+    "days": [
+      {
+        "day": "Tomorrow",
+        "date": "2026-12-14",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 8.1,
+        "temp_min": -3.0,
+        "rainfall_mm": 0.3
+      },
+      {
+        "day": "Tue",
+        "date": "2026-12-15",
+        "is_forecast": true,
+        "condition": "Partly cloudy",
+        "icon": "CloudSun",
+        "temp_max": 8.1,
+        "temp_min": -3.3,
+        "rainfall_mm": 0.0
+      },
+      {
+        "day": "Wed",
+        "date": "2026-12-16",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 3.7,
+        "temp_min": -2.5,
+        "rainfall_mm": 2.8
+      },
+      {
+        "day": "Thu",
+        "date": "2026-12-17",
+        "is_forecast": true,
+        "condition": null,
+        "icon": null,
+        "temp_max": 5.1,
+        "temp_min": -3.3,
+        "rainfall_mm": 2.3
+      }
+    ]
+  },
+  "temperature": 2.7,
+  "humidity": 60,
+  "wind_speed": 2.2,
+  "rainfall_1h": 0.0,
+  "rainfall_24h": 0.0,
+  "rainfall_7d_cumulative": 22.7,
+  "weather_code": 2,
+  "condition_text": "Partly cloudy",
+  "icon_name": "CloudSun",
+  "rainfall_trend_7d": [
+    {
+      "date": "Dec 07",
+      "iso_date": "2026-12-07",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 08",
+      "iso_date": "2026-12-08",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 09",
+      "iso_date": "2026-12-09",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 10",
+      "iso_date": "2026-12-10",
+      "rainfall_mm": 15.1
+    },
+    {
+      "date": "Dec 11",
+      "iso_date": "2026-12-11",
+      "rainfall_mm": 7.6
+    },
+    {
+      "date": "Dec 12",
+      "iso_date": "2026-12-12",
+      "rainfall_mm": 0.0
+    },
+    {
+      "date": "Dec 13",
+      "iso_date": "2026-12-13",
+      "rainfall_mm": 0.0
+    }
+  ],
+  "forecast_5d": [
+    {
+      "day": "Today",
+      "date": "2026-12-13",
+      "is_forecast": false,
+      "condition": "Foggy",
+      "icon": "CloudFog",
+      "temp_max": 6.8,
+      "temp_min": -2.6,
+      "rainfall_mm": 0.0
+    },
+    {
+      "day": "Tomorrow",
+      "date": "2026-12-14",
+      "is_forecast": true,
+      "condition": null,
+      "icon": null,
+      "temp_max": 8.1,
+      "temp_min": -3.0,
+      "rainfall_mm": 0.3
+    },
+    {
+      "day": "Tue",
+      "date": "2026-12-15",
+      "is_forecast": true,
+      "condition": "Partly cloudy",
+      "icon": "CloudSun",
+      "temp_max": 8.1,
+      "temp_min": -3.3,
+      "rainfall_mm": 0.0
+    },
+    {
+      "day": "Wed",
+      "date": "2026-12-16",
+      "is_forecast": true,
+      "condition": null,
+      "icon": null,
+      "temp_max": 3.7,
+      "temp_min": -2.5,
+      "rainfall_mm": 2.8
+    },
+    {
+      "day": "Thu",
+      "date": "2026-12-17",
+      "is_forecast": true,
+      "condition": null,
+      "icon": null,
+      "temp_max": 5.1,
+      "temp_min": -3.3,
+      "rainfall_mm": 2.3
+    }
+  ],
+  "last_updated": "2026-12-13T12:30:00+00:00"
+}

@@ -1,0 +1,241 @@
+{
+  "total_sources": 9,
+  "sources": [
+    {
+      "id": "MOSDAC_INSAT3D_QPE",
+      "name": "INSAT-3D/3DR Quantitative Precipitation Estimation (QPE & IMSRA)",
+      "provider": "ISRO / SAC / MOSDAC",
+      "cadence_minutes": 30,
+      "licence": "Open Government Data (OGD) / Research Non-Commercial",
+      "api_endpoint": "https://www.mosdac.gov.in",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.870150"
+      },
+      "rate_limit": {
+        "source_id": "mosdac_insat3d_qpe",
+        "daily_budget": 10000,
+        "calls_today": 0,
+        "remaining_budget": 10000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "NASA_GPM_IMERG",
+      "name": "NASA Global Precipitation Measurement (GPM IMERG Early/Late Run)",
+      "provider": "NASA Earthdata / GSFC",
+      "cadence_minutes": 30,
+      "licence": "NASA Open Data Policy (Free / Unrestricted)",
+      "api_endpoint": "https://gpm.nasa.gov",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.871302"
+      },
+      "rate_limit": {
+        "source_id": "gpm_imerg",
+        "daily_budget": 20000,
+        "calls_today": 0,
+        "remaining_budget": 20000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "OPEN_METEO",
+      "name": "Open-Meteo Weather API (Ground-Model Cross-Check)",
+      "provider": "Open-Meteo",
+      "cadence_minutes": 60,
+      "licence": "Non-Commercial / Free Tier (<10k calls/day)",
+      "api_endpoint": "https://api.open-meteo.com/v1",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "FRESH",
+        "last_successful_fetch": "2026-12-05T15:06:41.871412",
+        "last_attempt_status": "INITIALIZED",
+        "consecutive_failures": 0,
+        "average_latency_ms": 85.0,
+        "updated_at": "2026-12-05T15:06:41.871984"
+      },
+      "rate_limit": {
+        "source_id": "open_meteo",
+        "daily_budget": 10000,
+        "calls_today": 1,
+        "remaining_budget": 9999,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "COPERNICUS_S1_SAR",
+      "name": "Sentinel-1 Synthetic Aperture Radar (SAR Ground Moisture / Flood Inundation)",
+      "provider": "European Space Agency (ESA) / Copernicus CDSE",
+      "cadence_minutes": 8640,
+      "licence": "Copernicus Open Access Policy",
+      "api_endpoint": "https://catalogue.dataspace.copernicus.eu",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.872803"
+      },
+      "rate_limit": {
+        "source_id": "copernicus_s1_sar",
+        "daily_budget": 5000,
+        "calls_today": 0,
+        "remaining_budget": 5000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "COPERNICUS_S2_OPTICAL",
+      "name": "Sentinel-2 MultiSpectral Instrument (NDVI & Bare Soil Exposure)",
+      "provider": "European Space Agency (ESA) / Copernicus CDSE",
+      "cadence_minutes": 7200,
+      "licence": "Copernicus Open Access Policy",
+      "api_endpoint": "https://catalogue.dataspace.copernicus.eu",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.873753"
+      },
+      "rate_limit": {
+        "source_id": "copernicus_s2_optical",
+        "daily_budget": 5000,
+        "calls_today": 0,
+        "remaining_budget": 5000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "COPERNICUS_DEM_GLO30",
+      "name": "Copernicus Digital Elevation Model (GLO-30 30m Global Grid)",
+      "provider": "ESA / Airbus",
+      "cadence_minutes": 525600,
+      "licence": "Copernicus Open Access Policy",
+      "api_endpoint": "https://registry.opendata.aws/copernicus-dem",
+      "is_active": true,
+      "is_verified": false,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.874540"
+      },
+      "rate_limit": {
+        "source_id": "copernicus_dem_glo30",
+        "daily_budget": 10000,
+        "calls_today": 0,
+        "remaining_budget": 10000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "USGS_FDSN",
+      "name": "USGS Earthquake Hazards Program FDSN Real-Time Feed",
+      "provider": "USGS",
+      "cadence_minutes": 15,
+      "licence": "US Public Domain (Free)",
+      "api_endpoint": "https://earthquake.usgs.gov/fdsnws/event/1",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "CREDENTIALS_OK",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.875197"
+      },
+      "rate_limit": {
+        "source_id": "usgs_fdsn",
+        "daily_budget": 50000,
+        "calls_today": 0,
+        "remaining_budget": 50000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "NASA_FIRMS",
+      "name": "NASA Fire Information for Resource Management System (FIRMS Near-Real-Time)",
+      "provider": "NASA LANCE / FIRMS",
+      "cadence_minutes": 60,
+      "licence": "NASA Open Data Policy (MAP_KEY)",
+      "api_endpoint": "https://firms.modaps.eosdis.nasa.gov",
+      "is_active": true,
+      "is_verified": true,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.875898"
+      },
+      "rate_limit": {
+        "source_id": "firms",
+        "daily_budget": 10000,
+        "calls_today": 0,
+        "remaining_budget": 10000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    },
+    {
+      "id": "NASA_COOLR",
+      "name": "NASA Cooperative Open Online Landslide Repository (COOLR / GLC)",
+      "provider": "NASA GSFC",
+      "cadence_minutes": 43200,
+      "licence": "NASA Open Data Policy (Research / Media-Reporting Bias Disclosed)",
+      "api_endpoint": "https://maps.nccs.nasa.gov",
+      "is_active": true,
+      "is_verified": false,
+      "health": {
+        "status": "OFFLINE",
+        "last_successful_fetch": null,
+        "last_attempt_status": "AWAITING_CREDENTIALS",
+        "consecutive_failures": 0,
+        "average_latency_ms": 0.0,
+        "updated_at": "2026-12-05T15:06:41.883926"
+      },
+      "rate_limit": {
+        "source_id": "nasa_coolr",
+        "daily_budget": 5000,
+        "calls_today": 0,
+        "remaining_budget": 5000,
+        "quota_exceeded": false,
+        "reset_date": "2026-12-13"
+      }
+    }
+  ],
+  "advisory": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:25.129044+00:00"
+}

@@ -1,0 +1,10 @@
+{
+  "system": "LANDSAFE-NER",
+  "description": "Advisory landslide and multi-hazard monitoring, Northeast India",
+  "advisory_notice": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "academic_prototype_disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "mode": "production",
+  "api_docs": "/docs",
+  "api_prefix": "/api",
+  "status": "operational"
+}

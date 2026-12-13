@@ -1,0 +1,872 @@
+{
+  "generated_at": "2026-12-13T12:36:25.379595+00:00",
+  "sample_params": {
+    "loc_id": 1,
+    "district_id": 1,
+    "lat": 33.7311,
+    "lon": 75.1487,
+    "source_id": "OPEN_METEO"
+  },
+  "openapi_get_paths": [
+    "/",
+    "/api/alerts",
+    "/api/debug/memory",
+    "/api/evacuation/{district_id}",
+    "/api/events/stream",
+    "/api/export/report/{loc_id}",
+    "/api/export/report/{loc_id}/pdf",
+    "/api/hierarchy",
+    "/api/history/{loc_id}",
+    "/api/location/{loc_id}",
+    "/api/locations",
+    "/api/model/info",
+    "/api/notifications/log",
+    "/api/notifications/subscribers",
+    "/api/risk/{loc_id}",
+    "/api/satellite/layers/info",
+    "/api/satellite/{loc_id}",
+    "/api/sources",
+    "/api/sources/{source_id}/health",
+    "/api/weather/asi/{district_id}",
+    "/api/weather/district/{district_id}",
+    "/api/weather/{lat}/{lon}",
+    "/health"
+  ],
+  "recorded_get_paths": [
+    "/",
+    "/api/alerts",
+    "/api/debug/memory",
+    "/api/evacuation/{district_id}",
+    "/api/events/stream",
+    "/api/export/report/{loc_id}",
+    "/api/export/report/{loc_id}/pdf",
+    "/api/hierarchy",
+    "/api/history/{loc_id}",
+    "/api/location/{loc_id}",
+    "/api/locations",
+    "/api/model/info",
+    "/api/notifications/log",
+    "/api/notifications/subscribers",
+    "/api/risk/{loc_id}",
+    "/api/satellite/layers/info",
+    "/api/satellite/{loc_id}",
+    "/api/sources",
+    "/api/sources/{source_id}/health",
+    "/api/weather/asi/{district_id}",
+    "/api/weather/district/{district_id}",
+    "/api/weather/{lat}/{lon}",
+    "/health"
+  ],
+  "missing_get_paths": [],
+  "total_fixtures": 28,
+  "get_fixtures": 23,
+  "post_fixtures": 5,
+  "endpoints": [
+    {
+      "name": "root",
+      "fixture_file": "root.json",
+      "method": "GET",
+      "template_path": "/",
+      "request_path": "/",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "system": "string",
+        "description": "string",
+        "advisory_notice": "string",
+        "academic_prototype_disclaimer": "string",
+        "mode": "string",
+        "api_docs": "string",
+        "api_prefix": "string",
+        "status": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "health",
+      "fixture_file": "health.json",
+      "method": "GET",
+      "template_path": "/health",
+      "request_path": "/health",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "status": "string",
+        "service": "string",
+        "mode": "string",
+        "checks": "object"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_locations",
+      "fixture_file": "api_locations.json",
+      "method": "GET",
+      "template_path": "/api/locations",
+      "request_path": "/api/locations",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "array",
+      "item_count": 944,
+      "first_item_type": "object",
+      "first_item_keys": {
+        "name": "string",
+        "state": "string",
+        "district": "string",
+        "coverage_tier": "string",
+        "has_prediction": "boolean",
+        "latitude": "number",
+        "longitude": "number",
+        "elevation": "number",
+        "slope": "number",
+        "aspect": "string",
+        "soil_type": "string",
+        "geology": "string",
+        "land_cover": "string",
+        "distance_road": "number",
+        "distance_river": "number",
+        "historical_landslides": "integer",
+        "image_url": "string",
+        "id": "integer",
+        "hazard_index": "null",
+        "risk_category": "null",
+        "flood_risk_category": "null",
+        "snow_cover_pct": "null",
+        "snowmelt_rate": "null",
+        "bare_soil_pct": "null",
+        "vegetation_index": "null",
+        "farm_change_flag": "null",
+        "flood_extent_flag": "null",
+        "rainfall_24h": "null",
+        "key_risk_factors": "null",
+        "satellite_source": "null",
+        "data_status": "string",
+        "provenance": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_hierarchy",
+      "fixture_file": "api_hierarchy.json",
+      "method": "GET",
+      "template_path": "/api/hierarchy",
+      "request_path": "/api/hierarchy",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "array",
+      "item_count": 36,
+      "first_item_type": "object",
+      "first_item_keys": {
+        "state": "string",
+        "districts": "array",
+        "total_locations": "integer",
+        "hazard_monitoring_active": "boolean"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_location_1",
+      "fixture_file": "api_location_1.json",
+      "method": "GET",
+      "template_path": "/api/location/{loc_id}",
+      "request_path": "/api/location/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "location": "object",
+        "weather": "object",
+        "satellite": "object",
+        "prediction": "object",
+        "threshold_alert": "object",
+        "disclaimer": "string",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_weather_district_1",
+      "fixture_file": "api_weather_district_1.json",
+      "method": "GET",
+      "template_path": "/api/weather/district/{district_id}",
+      "request_path": "/api/weather/district/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "district_id": "integer",
+        "status": "string",
+        "source": "string",
+        "observed": "null",
+        "antecedent_saturation_index": "null",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": "body.status=NO_DATA"
+    },
+    {
+      "name": "api_weather_asi_1",
+      "fixture_file": "api_weather_asi_1.json",
+      "method": "GET",
+      "template_path": "/api/weather/asi/{district_id}",
+      "request_path": "/api/weather/asi/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "district_id": "integer",
+        "antecedent_saturation_index": "null",
+        "decay_factor": "number",
+        "window_days": "integer",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_weather_coords",
+      "fixture_file": "api_weather_coords.json",
+      "method": "GET",
+      "template_path": "/api/weather/{lat}/{lon}",
+      "request_path": "/api/weather/33.7311/75.1487",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "data_status": "object",
+        "status": "string",
+        "source": "string",
+        "source_note": "string",
+        "observed": "object",
+        "forecast": "object",
+        "temperature": "number",
+        "humidity": "integer",
+        "wind_speed": "number",
+        "rainfall_1h": "number",
+        "rainfall_24h": "number",
+        "rainfall_7d_cumulative": "number",
+        "weather_code": "integer",
+        "condition_text": "string",
+        "icon_name": "string",
+        "rainfall_trend_7d": "array",
+        "forecast_5d": "array",
+        "last_updated": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_risk_1",
+      "fixture_file": "api_risk_1.json",
+      "method": "GET",
+      "template_path": "/api/risk/{loc_id}",
+      "request_path": "/api/risk/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "location_id": "integer",
+        "name": "string",
+        "state": "string",
+        "district": "string",
+        "hazard_index": "number",
+        "risk_category": "string",
+        "calibration": "string",
+        "index_note": "string",
+        "key_risk_factors": "object",
+        "top_factors": "object",
+        "inputs": "object",
+        "disclaimer": "string",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_satellite_1",
+      "fixture_file": "api_satellite_1.json",
+      "method": "GET",
+      "template_path": "/api/satellite/{loc_id}",
+      "request_path": "/api/satellite/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "location_id": "integer",
+        "location_name": "string",
+        "district": "string",
+        "state": "string",
+        "snow_cover_pct": "null",
+        "snowmelt_rate": "null",
+        "bare_soil_pct": "null",
+        "vegetation_index": "null",
+        "farm_change_flag": "null",
+        "flood_extent_flag": "null",
+        "fire_detected": "null",
+        "bhoonidhi_scene": "null",
+        "source": "string",
+        "last_updated": "null",
+        "disclaimer": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_satellite_layers_info",
+      "fixture_file": "api_satellite_layers_info.json",
+      "method": "GET",
+      "template_path": "/api/satellite/layers/info",
+      "request_path": "/api/satellite/layers/info",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "nasa_gibs_truecolor": "object",
+        "isro_bhuvan_wms": "object",
+        "_pending_index_layers": "object"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_alerts",
+      "fixture_file": "api_alerts.json",
+      "method": "GET",
+      "template_path": "/api/alerts",
+      "request_path": "/api/alerts",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "array",
+      "item_count": 0,
+      "first_item_type": null,
+      "first_item_keys": {},
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_events_stream",
+      "fixture_file": "api_events_stream.json",
+      "method": "GET",
+      "template_path": "/api/events/stream",
+      "request_path": "/api/events/stream",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "sse",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "stream_type": "string",
+        "first_event_name": "string",
+        "first_event_data": "object",
+        "raw_sample_lines": "array"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_history_1",
+      "fixture_file": "api_history_1.json",
+      "method": "GET",
+      "template_path": "/api/history/{loc_id}",
+      "request_path": "/api/history/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "location_id": "integer",
+        "name": "string",
+        "rainfall_trend_7d": "array",
+        "db_observations": "array",
+        "antecedent_saturation_index": "null",
+        "nearby_hazard_events": "array",
+        "data_status": "object",
+        "disclaimer": "string",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_notifications_log",
+      "fixture_file": "api_notifications_log.json",
+      "method": "GET",
+      "template_path": "/api/notifications/log",
+      "request_path": "/api/notifications/log",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "notifications": "array",
+        "total_dispatched": "integer",
+        "demo_mode": "boolean",
+        "disclaimer": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_notifications_subscribers",
+      "fixture_file": "api_notifications_subscribers.json",
+      "method": "GET",
+      "template_path": "/api/notifications/subscribers",
+      "request_path": "/api/notifications/subscribers",
+      "admin_required": true,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "subscribers": "array",
+        "count": "integer"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_evacuation_1",
+      "fixture_file": "api_evacuation_1.json",
+      "method": "GET",
+      "template_path": "/api/evacuation/{district_id}",
+      "request_path": "/api/evacuation/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "location": "object",
+        "target_shelter": "object",
+        "available_shelters": "array",
+        "primary_route": "object",
+        "alternative_route": "object",
+        "evacuation_instructions": "array",
+        "avoid_zones": "array",
+        "whatsapp_share_text": "string",
+        "emergency_helpline": "string",
+        "disclaimer": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_debug_memory",
+      "fixture_file": "api_debug_memory.json",
+      "method": "GET",
+      "template_path": "/api/debug/memory",
+      "request_path": "/api/debug/memory",
+      "admin_required": true,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "process_memory": "object",
+        "caches": "object",
+        "ml_status": "object",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_model_info",
+      "fixture_file": "api_model_info.json",
+      "method": "GET",
+      "template_path": "/api/model/info",
+      "request_path": "/api/model/info",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "best_model": "string",
+        "feature_columns": "object",
+        "transformed_feature_names": "array",
+        "model_comparison": "object",
+        "top_feature_importances": "object",
+        "flood_metrics": "object",
+        "prototype_disclaimer": "string",
+        "calibration": "string",
+        "training_data": "string",
+        "validated_against_observed_events": "boolean",
+        "output_units": "string",
+        "supersedes": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_export_report_1",
+      "fixture_file": "api_export_report_1.json",
+      "method": "GET",
+      "template_path": "/api/export/report/{loc_id}",
+      "request_path": "/api/export/report/1",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "title": "string",
+        "generated_at": "string",
+        "advisory_notice": "string",
+        "location_metadata": "object",
+        "sources": "object",
+        "observed_weather": "object",
+        "forecast": "object",
+        "satellite_observations": "object",
+        "hazard_assessment": "object",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_export_report_1_pdf",
+      "fixture_file": "api_export_report_1_pdf.json",
+      "method": "GET",
+      "template_path": "/api/export/report/{loc_id}/pdf",
+      "request_path": "/api/export/report/1/pdf",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/pdf",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "pdf",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "content_type": "string",
+        "content_disposition": "string",
+        "byte_length": "integer",
+        "pdf_header": "string",
+        "has_eof": "boolean",
+        "sha256": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_sources",
+      "fixture_file": "api_sources.json",
+      "method": "GET",
+      "template_path": "/api/sources",
+      "request_path": "/api/sources",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "total_sources": "integer",
+        "sources": "array",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "api_sources_OPEN_METEO_health",
+      "fixture_file": "api_sources_OPEN_METEO_health.json",
+      "method": "GET",
+      "template_path": "/api/sources/{source_id}/health",
+      "request_path": "/api/sources/OPEN_METEO/health",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "id": "string",
+        "name": "string",
+        "provider": "string",
+        "cadence_minutes": "integer",
+        "licence": "string",
+        "is_active": "boolean",
+        "is_verified": "boolean",
+        "health": "object",
+        "rate_limit": "object",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "post_api_predict",
+      "fixture_file": "post_api_predict.json",
+      "method": "POST",
+      "template_path": "/api/predict",
+      "request_path": "/api/predict",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "hazard_index": "number",
+        "risk_category": "string",
+        "flood_index": "number",
+        "flood_risk_category": "string",
+        "key_risk_factors": "object",
+        "factor_of_safety": "number",
+        "model_uncertainty": "number",
+        "calibration": "string",
+        "top_factors": "object",
+        "shap_values": "object",
+        "disclaimer": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "post_api_predict_flood",
+      "fixture_file": "post_api_predict_flood.json",
+      "method": "POST",
+      "template_path": "/api/predict/flood",
+      "request_path": "/api/predict/flood",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "flood_index": "number",
+        "flood_risk_category": "string",
+        "calibration": "string",
+        "index_note": "string",
+        "disclaimer": "string",
+        "advisory": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "post_api_simulation",
+      "fixture_file": "post_api_simulation.json",
+      "method": "POST",
+      "template_path": "/api/simulation",
+      "request_path": "/api/simulation",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "original_hazard_index": "number",
+        "simulated_hazard_index": "number",
+        "original_risk_category": "string",
+        "simulated_risk_category": "string",
+        "delta_index": "number",
+        "simulated_flood_index": "number",
+        "simulated_flood_category": "string",
+        "factor_changes": "object",
+        "disclaimer": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "post_api_simulate",
+      "fixture_file": "post_api_simulate.json",
+      "method": "POST",
+      "template_path": "/api/simulate",
+      "request_path": "/api/simulate",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "probability": "number",
+        "hazard_index": "number",
+        "risk_level": "string",
+        "risk_category": "string",
+        "shap_values": "object",
+        "contributions": "array",
+        "disclaimer": "string",
+        "timestamp": "string"
+      },
+      "degraded_or_non_200": null
+    },
+    {
+      "name": "post_api_assistant_chat",
+      "fixture_file": "post_api_assistant_chat.json",
+      "method": "POST",
+      "template_path": "/api/assistant/chat",
+      "request_path": "/api/assistant/chat",
+      "admin_required": false,
+      "status_code": 200,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-LANDSAFE-Advisory": "Advisory only. IMD, NDMA and NCS are the official authorities.",
+        "X-LANDSAFE-Mode": "production",
+        "X-LANDSAFE-Data-Mode": null
+      },
+      "body_kind": "json",
+      "top_level_type": "object",
+      "top_level_keys": {
+        "reply": "string",
+        "sources": "array",
+        "tools_used": "array",
+        "timestamp_ist": "string",
+        "context_location": "object",
+        "advisory": "string"
+      },
+      "degraded_or_non_200": null
+    }
+  ]
+}

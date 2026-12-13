@@ -1,0 +1,60 @@
+{
+  "probability": 0.274,
+  "hazard_index": 0.274,
+  "risk_level": "Low",
+  "risk_category": "Low",
+  "shap_values": {
+    "rainfall_intensity": 0.11,
+    "soil_moisture": 0.084,
+    "slope_angle": 0.19,
+    "earthquake_magnitude": 0.0,
+    "vegetation_cover": -0.11,
+    "rainfall_duration": 0.04
+  },
+  "contributions": [
+    {
+      "factor": "Rainfall Intensity",
+      "value": "80.0 mm",
+      "contribution": 0.11,
+      "is_positive": true,
+      "description": "Precipitation volume saturation"
+    },
+    {
+      "factor": "Slope Angle",
+      "value": "30.0°",
+      "contribution": 0.19,
+      "is_positive": true,
+      "description": "Gravitational shear stress"
+    },
+    {
+      "factor": "Soil Moisture",
+      "value": "50.0%",
+      "contribution": 0.084,
+      "is_positive": true,
+      "description": "Pore water hydrostatic pressure"
+    },
+    {
+      "factor": "Vegetation Cover",
+      "value": "50.0%",
+      "contribution": -0.11,
+      "is_positive": false,
+      "description": "Root cohesion & soil retention (Protective)"
+    },
+    {
+      "factor": "Earthquake Magnitude",
+      "value": "0.0 M",
+      "contribution": 0.0,
+      "is_positive": false,
+      "description": "Ground acceleration trigger"
+    },
+    {
+      "factor": "Rainfall Duration",
+      "value": "24.0 hrs",
+      "contribution": 0.04,
+      "is_positive": true,
+      "description": "Cumulative infiltration exposure"
+    }
+  ],
+  "disclaimer": "ADVISORY ONLY. LANDSAFE-NER is an academic, non-commercial monitoring aid. It is not an official warning system and carries no authority. The India Meteorological Department (IMD), the National Disaster Management Authority (NDMA) and the National Center for Seismology (NCS) are the sole official sources for warnings and emergency instructions. Always follow IMD/NDMA/NCS guidance over anything shown here.",
+  "timestamp": "2026-12-13T12:36:25.314167+00:00"
+}
