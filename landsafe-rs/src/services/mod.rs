@@ -1,5 +1,6 @@
 pub mod alert_service;
 pub mod assistant_service;
+pub mod auto_alert;
 pub mod evacuation_service;
 pub mod locations;
 pub mod ml_service;

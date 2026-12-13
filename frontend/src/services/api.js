@@ -475,6 +475,7 @@ export async function runSimulateWhatIf(sliderData) {
     const durContrib = Math.round(Math.min(0.12, (duration / 72.0) * 0.12) * 1000) / 1000;
 
     return {
+      offline: true,
       probability: prob,
       hazard_index: prob,
       risk_level: riskLevel,

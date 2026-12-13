@@ -38,6 +38,8 @@ async fn main() -> anyhow::Result<()> {
         state.scheduler.start(state.db.clone()).await;
     }
 
+    tokio::spawn(landsafe_rs::services::auto_alert::run(Arc::clone(&state)));
+
     if state.settings.enable_keep_alive && !state.settings.self_ping_url.is_empty() {
         let ping_url = format!(
             "{}/health",

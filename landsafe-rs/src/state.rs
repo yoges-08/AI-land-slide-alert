@@ -31,6 +31,7 @@ pub struct AppState {
     pub locations: Vec<Value>,
     pub source_registry: Arc<SourceRegistry>,
     pub scheduler: IngestionScheduler,
+    pub otps: dashmap::DashMap<String, (String, std::time::Instant, u8)>,
 }
 
 impl AppState {
@@ -69,6 +70,7 @@ impl AppState {
             locations,
             source_registry,
             scheduler,
+            otps: dashmap::DashMap::new(),
         })
     }
 }

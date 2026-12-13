@@ -132,6 +132,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/notifications/unsubscribe",
             post(unsubscribe_notifications),
         )
+        .route(
+            "/notifications/unsubscribe/request",
+            post(request_unsubscribe_code),
+        )
         .route("/notifications/log", get(get_recent_notifications))
         .route("/notifications/test", post(trigger_test_notification))
         .route("/notifications/subscribers", get(list_subscribers))
@@ -232,9 +236,11 @@ struct LocationsQuery {
 async fn get_locations(
     State(state): State<Arc<AppState>>,
     Query(q): Query<LocationsQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, AppError> {
     if q.risk.is_some() {
-        return Json(json!([]));
+        return Err(AppError::UnprocessableEntity(
+            "The 'risk' filter is not supported yet.".to_string(),
+        ));
     }
     let filtered: Vec<Value> = state
         .locations
@@ -256,7 +262,7 @@ async fn get_locations(
         })
         .cloned()
         .collect();
-    Json(Value::Array(filtered))
+    Ok(Json(Value::Array(filtered)))
 }
 
 async fn get_state_district_hierarchy(
@@ -697,8 +703,7 @@ fn is_alert_write_authorized(state: &AppState, headers: &HeaderMap) -> bool {
             let secret = &state.settings.jwt_secret_key;
             if !secret.is_empty() {
                 if let Ok(dec_key) = DecodingKey::from_secret(secret.as_bytes()) {
-                    let mut val = Validation::new(Algorithm::HS256);
-                    val.validate_exp = false;
+                    let val = Validation::new(Algorithm::HS256);
                     if let Ok(data) = decode::<JwtClaims>(token.trim(), &dec_key, &val) {
                         let _ = (&data.claims.sub, data.claims.exp);
                         return true;
@@ -718,6 +723,15 @@ async fn create_new_alert(
     if !is_alert_write_authorized(&state, &headers) {
         return Err(AppError::ServiceUnavailable(
             WRITE_DISABLED_REASON.to_string(),
+        ));
+    }
+    const SEVERITIES: [&str; 10] = [
+        "INFO", "LOW", "ADVISORY", "WATCH", "MODERATE", "HIGH", "WARNING", "SEVERE", "CRITICAL",
+        "EXTREME",
+    ];
+    if !SEVERITIES.contains(&payload.severity.trim().to_ascii_uppercase().as_str()) {
+        return Err(AppError::UnprocessableEntity(
+            "Unknown severity.".to_string(),
         ));
     }
     let loc_name = payload.location_name.as_deref().unwrap_or("District");
@@ -957,6 +971,56 @@ async fn subscribe_notifications(
     Ok(Json(Value::Object(obj)))
 }
 
+async fn request_unsubscribe_code(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    OptionalPeer(peer): OptionalPeer,
+    Json(payload): Json<NotificationUnsubscribeRequest>,
+) -> Result<Json<Value>, AppError> {
+    let client_ip = RateLimiter::client_ip(&headers, peer);
+    state
+        .rate_limiter
+        .check_and_record("otp_ip", &client_ip, 5, 3600)?;
+    let e164 = normalize_phone(&payload.phone_number)?;
+    state
+        .rate_limiter
+        .check_and_record("otp_phone", &e164, 3, 3600)?;
+
+    let code = format!("{:06}", rand::random_range(0..1_000_000));
+    if state.otps.len() >= 1000 {
+        state
+            .otps
+            .retain(|_, (_, created, _)| created.elapsed().as_secs() <= 600);
+    }
+    state
+        .otps
+        .insert(e164.clone(), (code.clone(), std::time::Instant::now(), 0));
+    state
+        .notification_service
+        .send_code(&state.settings, &e164, &code)
+        .await?;
+    Ok(Json(json!({ "success": true, "message": "Code sent." })))
+}
+
+fn check_code(state: &AppState, phone: &str, code: &str) -> bool {
+    let Some(mut entry) = state.otps.get_mut(phone) else {
+        return false;
+    };
+    let (expected, created, attempts) = &mut *entry;
+    if created.elapsed().as_secs() > 600 || *attempts >= 5 {
+        drop(entry);
+        state.otps.remove(phone);
+        return false;
+    }
+    *attempts += 1;
+    let ok = bool::from(expected.as_bytes().ct_eq(code.as_bytes()));
+    drop(entry);
+    if ok {
+        state.otps.remove(phone);
+    }
+    ok
+}
+
 async fn unsubscribe_notifications(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -969,6 +1033,11 @@ async fn unsubscribe_notifications(
         .check_and_record("unsubscribe", &client_ip, 10, 3600)?;
 
     let e164 = normalize_phone(&payload.phone_number)?;
+    if !check_code(&state, &e164, payload.code.as_deref().unwrap_or("")) {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired code.".to_string(),
+        ));
+    }
     let found = state
         .notification_service
         .unsubscribe_phone(&state.db, &e164)

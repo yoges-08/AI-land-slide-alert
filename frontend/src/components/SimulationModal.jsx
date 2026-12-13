@@ -324,6 +324,12 @@ export default function SimulationModal({ location, isOpen, onClose }) {
                 {getSimulationRiskMessage(riskProb)}
               </p>
 
+              {simResult?.offline && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  Server unreachable. This is a rough estimate made in your browser, not the ML model.
+                </div>
+              )}
+
               {/* Action Buttons */}
               <div className="pt-2 flex flex-wrap items-center gap-2">
                 <button

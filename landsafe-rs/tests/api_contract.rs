@@ -20,6 +20,7 @@ use landsafe_rs::ingestion::base::run_cycle;
 use landsafe_rs::ingestion::sources::{MosdacInsat3dSource, UsgsEarthquakeSource};
 use landsafe_rs::models::db::{DbPool, WeatherObsInsert};
 use landsafe_rs::models::seeder::seed_database;
+use landsafe_rs::services::auto_alert;
 use landsafe_rs::state::AppState;
 
 fn repo_settings(mock_weather_uri: String) -> Settings {
@@ -471,4 +472,263 @@ async fn ingestion_priority_reconciliation_and_usgs_wiremock() {
     assert_eq!(sse_resp.status(), StatusCode::OK);
     let ctype = sse_resp.headers()[header::CONTENT_TYPE].to_str().unwrap();
     assert!(ctype.starts_with("text/event-stream"));
+}
+
+#[tokio::test]
+async fn bug_fixes_jwt_exp_otp_unsubscribe_risk_filter_and_severity_validation() {
+    use jsonwebtoken::{encode, EncodingKey, Header};
+
+    let server = MockServer::start().await;
+    let (state, app) = setup_app(server.uri()).await;
+
+    // 1. Valid HS256 JWT succeeds (rust_crypto initialized) & expired HS256 JWT is rejected
+    #[derive(serde::Serialize)]
+    struct Claims<'a> {
+        sub: &'a str,
+        exp: usize,
+    }
+    let now_s = Utc::now().timestamp() as usize;
+    let enc_key = EncodingKey::from_secret(b"test-jwt-secret").unwrap();
+    let valid_token = encode(
+        &Header::default(),
+        &Claims {
+            sub: "admin",
+            exp: now_s + 300,
+        },
+        &enc_key,
+    )
+    .unwrap();
+    let expired_token = encode(
+        &Header::default(),
+        &Claims {
+            sub: "admin",
+            exp: now_s.saturating_sub(300),
+        },
+        &enc_key,
+    )
+    .unwrap();
+
+    let alert_body = json!({
+        "location_id": 1,
+        "location_name": "Anantnag",
+        "state": "Jammu and Kashmir",
+        "hazard_type": "Landslide",
+        "severity": "HIGH",
+        "title": "JWT Check",
+        "message": "Valid token check"
+    });
+    let expired_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/alerts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {expired_token}"))
+                .body(Body::from(alert_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired_res.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let valid_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/alerts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {valid_token}"))
+                .body(Body::from(alert_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(valid_res.status(), StatusCode::CREATED);
+
+    // 2. Invalid severity is rejected with 422
+    let bad_sev = json!({
+        "location_id": 1,
+        "severity": "APOCALYPSE",
+        "title": "Bad",
+        "message": "Bad severity"
+    });
+    let bad_sev_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/alerts")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-api-key", "test-alert-key")
+                .body(Body::from(bad_sev.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_sev_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 3. Unsupported ?risk= filter returns 422 instead of empty list
+    let risk_filter_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/locations?risk=HIGH")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(risk_filter_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Unsubscribe requires valid 6-digit OTP requested via /notifications/unsubscribe/request
+    let sub_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/notifications/subscribe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"phone_number": "9876543211", "district": "Wayanad"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_res.status(), StatusCode::OK);
+
+    let unsub_no_code = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/notifications/unsubscribe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"phone_number": "9876543211"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsub_no_code.status(), StatusCode::UNAUTHORIZED);
+
+    let req_code_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/notifications/unsubscribe/request")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"phone_number": "9876543211"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(req_code_res.status(), StatusCode::OK);
+
+    let issued_code = state.otps.get("+919876543211").unwrap().0.clone();
+    assert_eq!(issued_code.len(), 6);
+
+    let unsub_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/notifications/unsubscribe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"phone_number": "9876543211", "code": issued_code}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsub_ok.status(), StatusCode::OK);
+    let unsub_json = json_body(unsub_ok).await;
+    assert_eq!(unsub_json["success"], true);
+
+    // Reusing consumed code must fail with 401
+    let reuse_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/notifications/unsubscribe")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"phone_number": "9876543211", "code": issued_code}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reuse_res.status(), StatusCode::UNAUTHORIZED);
+
+    // 5. Auto-alert sends SMS once for extreme weather breach and respects cooldown on second tick
+    let ist = chrono::FixedOffset::east_opt(5 * 3600 + 30 * 60).unwrap();
+    let now_ist = Utc::now().with_timezone(&ist);
+    let mut times = Vec::new();
+    let mut rains = Vec::new();
+    for h in (0..24).rev() {
+        times.push(
+            (now_ist - Duration::hours(h))
+                .format("%Y-%m-%dT%H:00")
+                .to_string(),
+        );
+        rains.push(15.0);
+    }
+    Mock::given(method("GET"))
+        .and(path("/forecast"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "current": {
+                "temperature_2m": 22.0,
+                "relative_humidity_2m": 96.0,
+                "rain": 25.0,
+                "precipitation": 25.0,
+                "weather_code": 65,
+                "wind_speed_10m": 30.0
+            },
+            "hourly": {
+                "time": times,
+                "rain": rains,
+                "precipitation": rains
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    state
+        .notification_service
+        .subscribe_phone(&state.db, "+919876500001", Some("Wayanad"), Some("Auto"))
+        .await
+        .unwrap();
+    let mut sent = auto_alert::Sent::new();
+    auto_alert::check_once(&state, &mut sent).await.unwrap();
+    assert!(sent.keys().any(|(phone, _)| phone == "+919876500001"));
+    let logs_after_first = state
+        .notification_service
+        .get_notification_log(10, false)
+        .await;
+    let first_count = logs_after_first
+        .iter()
+        .filter(|e| e["phone_number"] == "+919876500001")
+        .count();
+    assert_eq!(first_count, 1);
+
+    // Second check within cooldown does not re-send the same alert
+    auto_alert::check_once(&state, &mut sent).await.unwrap();
+    let logs_after_second = state
+        .notification_service
+        .get_notification_log(10, false)
+        .await;
+    let second_count = logs_after_second
+        .iter()
+        .filter(|e| e["phone_number"] == "+919876500001")
+        .count();
+    assert_eq!(second_count, 1);
 }

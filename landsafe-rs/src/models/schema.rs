@@ -317,6 +317,8 @@ pub struct NotificationTestRequest {
 #[derive(Debug, Clone, Deserialize)]
 pub struct NotificationUnsubscribeRequest {
     pub phone_number: String,
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

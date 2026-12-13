@@ -28,11 +28,27 @@ impl RateLimiter {
     }
 
     pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
-        if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = forwarded.split(',').next().map(str::trim) {
-                if !first.is_empty() {
-                    return first.to_string();
-                }
+        Self::client_ip_with_trust(
+            headers,
+            peer,
+            std::env::var("TRUST_PROXY").is_ok_and(|v| v == "true"),
+        )
+    }
+
+    pub fn client_ip_with_trust(
+        headers: &HeaderMap,
+        peer: Option<SocketAddr>,
+        trust_proxy: bool,
+    ) -> String {
+        if trust_proxy {
+            if let Some(last) = headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit(',').next())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                return last.to_string();
             }
         }
         peer.map(|addr| addr.ip().to_string())
@@ -176,5 +192,26 @@ mod tests {
             ),
             Err(AppError::TooManyRequests { .. })
         ));
+    }
+
+    #[test]
+    fn client_ip_ignores_untrusted_forwarded_header_and_uses_last_hop_when_trusted() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "1.1.1.1, 198.51.100.42"
+                .parse()
+                .expect("valid header value"),
+        );
+        let peer: SocketAddr = "127.0.0.1:9000".parse().expect("valid addr");
+
+        assert_eq!(
+            RateLimiter::client_ip_with_trust(&headers, Some(peer), false),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            RateLimiter::client_ip_with_trust(&headers, Some(peer), true),
+            "198.51.100.42"
+        );
     }
 }

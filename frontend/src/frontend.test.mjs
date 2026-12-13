@@ -187,6 +187,7 @@ describe('services/api.js regression tests', () => {
     const slopeItem = res.contributions.find((c) => c.factor === 'Slope Angle');
     const rainItem = res.contributions.find((c) => c.factor === 'Rainfall Intensity');
     const vegItem = res.contributions.find((c) => c.factor === 'Vegetation Cover');
+    assert.equal(res.offline, true);
     assert.equal(slopeItem.value, '0°');
     assert.equal(rainItem.value, '0 mm');
     assert.equal(vegItem.value, '0%');

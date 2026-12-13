@@ -271,6 +271,47 @@ impl NotificationService {
         .await
     }
 
+    /// Sends a one-time code. Never added to the public notification log.
+    pub async fn send_code(
+        &self,
+        settings: &Settings,
+        phone_number: &str,
+        code: &str,
+    ) -> Result<(), AppError> {
+        if is_demo_delivery(settings) {
+            tracing::info!(
+                "DEMO unsubscribe code for {}: {code}",
+                mask_phone(phone_number)
+            );
+            return Ok(());
+        }
+        let url = format!(
+            "{}/Accounts/{}/Messages.json",
+            self.twilio_base_url.trim_end_matches('/'),
+            settings.twilio_account_sid
+        );
+        let body = format!("LANDSAFE-NER unsubscribe code: {code}");
+        let resp = self
+            .client
+            .post(&url)
+            .basic_auth(
+                &settings.twilio_account_sid,
+                Some(&settings.twilio_auth_token),
+            )
+            .form(&[
+                ("To", phone_number),
+                ("From", settings.twilio_phone_number.as_str()),
+                ("Body", body.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|e| AppError::internal(format!("SMS error: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(AppError::internal("SMS could not be sent.".to_string()));
+        }
+        Ok(())
+    }
+
     async fn append_log(&self, entry: Value) {
         let mut guard = self.log.lock().await;
         guard.push_back(entry);
